@@ -25,6 +25,8 @@ function metric(metricId: string, label: string): TaughtMetric {
 
 describe('background continuous teach sessions', () => {
   let state: Record<string, any>;
+  /** chrome.storage.session survives a service-worker restart; module globals do not. */
+  let sessionState: Record<string, any>;
   let updated: ((tabId: number, change: chrome.tabs.TabChangeInfo, tab: chrome.tabs.Tab) => void) | undefined;
   let background: typeof import('../src/background/index');
   let sendTabMessage: ReturnType<typeof vi.fn>;
@@ -38,6 +40,7 @@ describe('background continuous teach sessions', () => {
   beforeEach(async () => {
     vi.resetModules();
     state = { providers: [provider()], schemaVersion: 2 };
+    sessionState = {};
     sendTabMessage = vi.fn(async () => ({ ok: true }));
     createTab = vi.fn(async () => ({ id: 99, url: 'https://example.test/usage' }));
     getTab = vi.fn(async (tabId: number) => ({ id: tabId, url: 'https://example.test/usage', status: 'loading' }));
@@ -53,6 +56,18 @@ describe('background continuous teach sessions', () => {
           set: async (values: Record<string, unknown>) => Object.assign(state, values),
           remove: async (keys: string | string[]) => {
             for (const key of Array.isArray(keys) ? keys : [keys]) delete state[key];
+          },
+        },
+        session: {
+          get: async (keys: string | string[]) => {
+            const names = Array.isArray(keys) ? keys : [keys];
+            return Object.fromEntries(names.filter((key) => key in sessionState).map((key) => [key, structuredClone(sessionState[key])]));
+          },
+          set: async (values: Record<string, unknown>) => {
+            for (const [key, value] of Object.entries(values)) sessionState[key] = structuredClone(value);
+          },
+          remove: async (keys: string | string[]) => {
+            for (const key of Array.isArray(keys) ? keys : [keys]) delete sessionState[key];
           },
         },
       },
@@ -149,6 +164,28 @@ describe('background continuous teach sessions', () => {
     expect(state.providers[0].metrics.map((item: TaughtMetric) => item.label)).toEqual(['Remaining credits']);
     expect(state['snapshot:fixture:continuous']?.metrics?.[0]?.remaining).toBe(18);
     expect(removeTab).toHaveBeenCalledWith(99);
+  });
+
+  it('keeps the staged teach session across a service-worker restart', async () => {
+    await openTeachSession();
+    const sender = { tab: { id: 99 } } as chrome.runtime.MessageSender;
+    await background.handleMessage({
+      type: 'SAVE_METRIC',
+      providerId: 'fixture:continuous',
+      metric: metric('weekly', 'Weekly quota'),
+      liveRead: { value: 62, used: null, remaining: 62, total: 100, unit: 'percent', evidence: '62%', semanticSignals: ['remaining'] },
+    }, sender);
+    // The worker is stopped while idle: module globals are gone, storage.session is not.
+    vi.resetModules();
+    background = await import('../src/background/index');
+    removeTab.mockClear();
+    expect(await background.handleMessage({ type: 'DONE_TEACH', providerId: 'fixture:continuous' }, sender))
+      .toEqual({ saved: true });
+    expect(state.providers[0].metrics.map((item: TaughtMetric) => item.metricId)).toEqual(['weekly']);
+    expect(state['snapshot:fixture:continuous']?.metrics?.[0]?.remaining).toBe(62);
+    // closeTabOnExit survives too, so the dedicated teach tab is still closed.
+    expect(removeTab).toHaveBeenCalledWith(99);
+    expect(Object.keys(sessionState)).toHaveLength(0);
   });
 
   it('discards every staged metric on Cancel', async () => {

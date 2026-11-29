@@ -80,6 +80,88 @@ const pendingPickers = new Map<number, Omit<TeachSession, 'metrics' | 'liveReads
 const teachSessions = new Map<number, TeachSession>();
 const injectionInFlight = new Set<string>();
 
+// The worker is stopped after ~30 s idle and module globals are lost with it, so every staged
+// teach session is mirrored to storage.session (memory-only, not readable by content scripts)
+// and restored on demand. Browsers without storage.session keep the in-memory behaviour.
+const TEACH_SESSION_KEY_PREFIX = 'teachSession:';
+const pickerModes: readonly PickerMode[] = ['metrics', 'reset', 'account'];
+
+function teachSessionKey(tabId: number): string {
+  return `${TEACH_SESSION_KEY_PREFIX}${tabId}`;
+}
+
+function sessionArea(): chrome.storage.StorageArea | null {
+  return (chrome.storage as { session?: chrome.storage.StorageArea } | undefined)?.session ?? null;
+}
+
+async function setTeachSession(tabId: number, session: TeachSession): Promise<void> {
+  teachSessions.set(tabId, session);
+  const area = sessionArea();
+  if (!area) return;
+  try {
+    await area.set({ [teachSessionKey(tabId)]: session });
+  } catch {
+    /* in-memory copy still works while the worker is alive */
+  }
+}
+
+async function deleteTeachSession(tabId: number): Promise<void> {
+  teachSessions.delete(tabId);
+  const area = sessionArea();
+  if (!area) return;
+  try {
+    await area.remove(teachSessionKey(tabId));
+  } catch {
+    /* nothing to clean up */
+  }
+}
+
+function restoredTeachSession(value: unknown): TeachSession | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const raw = value as Record<string, unknown>;
+  if (!validBoundedId(raw.providerId)) return null;
+  if (!pickerModes.includes(raw.pickerMode as PickerMode)) return null;
+  if (typeof raw.closeTabOnExit !== 'boolean' || typeof raw.accountSaved !== 'boolean') return null;
+  if (raw.returnTabId != null && typeof raw.returnTabId !== 'number') return null;
+  if (raw.metricId != null && !validBoundedId(raw.metricId)) return null;
+  if (!Array.isArray(raw.metrics)) return null;
+  const metrics = raw.metrics.map(safeParseTaughtMetric);
+  if (metrics.some((metric) => metric == null)) return null;
+  const liveReads = raw.liveReads && typeof raw.liveReads === 'object' && !Array.isArray(raw.liveReads)
+    ? raw.liveReads as Record<string, LiveMetricRead>
+    : {};
+  return {
+    providerId: raw.providerId,
+    returnTabId: typeof raw.returnTabId === 'number' ? raw.returnTabId : undefined,
+    metricId: typeof raw.metricId === 'string' ? raw.metricId : undefined,
+    pickerMode: raw.pickerMode as PickerMode,
+    closeTabOnExit: raw.closeTabOnExit,
+    metrics: metrics as TaughtMetric[],
+    liveReads,
+    accountSaved: raw.accountSaved,
+  };
+}
+
+/** In-memory session, or the copy from storage.session after the worker was restarted. */
+async function loadTeachSession(tabId: number): Promise<TeachSession | undefined> {
+  const live = teachSessions.get(tabId);
+  if (live) return live;
+  const area = sessionArea();
+  if (!area) return undefined;
+  try {
+    const key = teachSessionKey(tabId);
+    const stored = restoredTeachSession((await area.get(key))[key]);
+    if (!stored) return undefined;
+    // Another handler may have restored it while this read was in flight.
+    const current = teachSessions.get(tabId);
+    if (current) return current;
+    teachSessions.set(tabId, stored);
+    return stored;
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * Every provider registered for a URL, best match first.
  *
@@ -416,7 +498,7 @@ async function activatePickerOnTab(
   provider: ProviderConfig,
   pending: Omit<TeachSession, 'metrics' | 'liveReads' | 'accountSaved'>,
 ): Promise<boolean> {
-  teachSessions.set(tabId, {
+  await setTeachSession(tabId, {
     providerId: provider.id,
     returnTabId: pending.returnTabId,
     metricId: pending.metricId,
@@ -437,7 +519,7 @@ async function activatePickerOnTab(
     return true;
   }
   obsLog('bg.teach.start-picker-failed', { tabId, providerId: provider.id });
-  teachSessions.delete(tabId);
+  await deleteTeachSession(tabId);
   return false;
 }
 
@@ -446,7 +528,7 @@ async function handleProviderTabReady(tabId: number, currentUrl: string, cookieS
   for (const provider of providers) {
     const pendingPicker = pendingPickers.get(tabId);
     // An open teach session must not be disturbed by later complete/SPA events.
-    if (teachSessions.has(tabId) && !pendingPicker) continue;
+    if (!pendingPicker && (await loadTeachSession(tabId))) continue;
     // Prefer starting the picker before heavy capture so the teach UI is not delayed/hidden.
     if (pendingPicker?.providerId === provider.id) {
       await activatePickerOnTab(tabId, provider, pendingPicker);
@@ -633,10 +715,10 @@ export async function startPicker(
     : { started: false, tabId: created.id, reason: 'content_script_unreachable' };
 }
 
-function stagedSession(message: { providerId: string }, sender?: chrome.runtime.MessageSender) {
+async function stagedSession(message: { providerId: string }, sender?: chrome.runtime.MessageSender) {
   const tabId = sender?.tab?.id;
   if (tabId == null) return null;
-  const session = teachSessions.get(tabId);
+  const session = await loadTeachSession(tabId);
   return session?.providerId === message.providerId ? { tabId, session } : null;
 }
 
@@ -933,9 +1015,12 @@ export async function handleMessage(rawMessage: RuntimeMessage | unknown, sender
       if (!accountWritten) return { saved: false };
       const teachTabId = sender?.tab?.id;
       if (teachTabId != null) {
-        const session = teachSessions.get(teachTabId);
+        const session = await loadTeachSession(teachTabId);
         // Done must be reachable when the user taught only the account.
-        if (session?.providerId === message.providerId) session.accountSaved = true;
+        if (session?.providerId === message.providerId) {
+          session.accountSaved = true;
+          await setTeachSession(teachTabId, session);
+        }
       }
       // Structural only — never log the identity text itself.
       obsLog('bg.teach.account-saved', { providerId: provider.id });
@@ -1040,10 +1125,10 @@ export async function handleMessage(rawMessage: RuntimeMessage | unknown, sender
       // next read drops (and the next write then erases).
       const stagedMetric = safeParseTaughtMetric(message.metric);
       if (!stagedMetric) {
-        const current = stagedSession(message, sender);
+        const current = await stagedSession(message, sender);
         return { saved: false, error: 'invalid_metric', metrics: current?.session.metrics ?? [] };
       }
-      let staged = stagedSession(message, sender);
+      let staged = await stagedSession(message, sender);
       // Recover a teach session if the tab still has the picker but pendingPicker was lost (SPA reloads, race on tabs.create).
       if (!staged && sender?.tab?.id != null) {
         const recovered: TeachSession = {
@@ -1055,7 +1140,6 @@ export async function handleMessage(rawMessage: RuntimeMessage | unknown, sender
           liveReads: {},
           accountSaved: false,
         };
-        teachSessions.set(sender.tab.id, recovered);
         staged = { tabId: sender.tab.id, session: recovered };
       }
       if (!staged) return { saved: false, metrics: [] };
@@ -1075,10 +1159,11 @@ export async function handleMessage(rawMessage: RuntimeMessage | unknown, sender
           resetAt: message.liveRead.resetAt ?? null,
         };
       }
+      await setTeachSession(staged.tabId, staged.session);
       return { saved: true, metrics: staged.session.metrics };
     }
     case 'SAVE_RESET_ANCHOR': {
-      const staged = stagedSession(message, sender);
+      const staged = await stagedSession(message, sender);
       if (!staged || staged.session.pickerMode !== 'reset' || staged.session.metricId !== message.metricId) return { saved: false, metrics: [] };
       const provider = await getProvider(message.providerId);
       const existing = provider?.metrics.find((metric) => metric.metricId === message.metricId);
@@ -1086,16 +1171,16 @@ export async function handleMessage(rawMessage: RuntimeMessage | unknown, sender
       const resetAnchor = safeParseAnchor(message.resetAnchor);
       if (!resetAnchor) return { saved: false, error: 'invalid_metric', metrics: staged.session.metrics };
       staged.session.metrics = [{ ...existing, resetAnchor }];
-      teachSessions.set(staged.tabId, staged.session);
+      await setTeachSession(staged.tabId, staged.session);
       return { saved: true, metrics: staged.session.metrics };
     }
     case 'RENAME_METRIC': {
-      const staged = stagedSession(message, sender);
+      const staged = await stagedSession(message, sender);
       const label = message.label.trim().slice(0, 80);
       if (!label) return { renamed: false, metrics: staged?.session.metrics ?? [] };
       if (staged) {
         staged.session.metrics = staged.session.metrics.map((metric) => metric.metricId === message.metricId ? { ...metric, label, windowLabel: label } : metric);
-        teachSessions.set(staged.tabId, staged.session);
+        await setTeachSession(staged.tabId, staged.session);
         return { renamed: true, metrics: staged.session.metrics };
       }
       const provider = await getProvider(message.providerId);
@@ -1114,11 +1199,11 @@ export async function handleMessage(rawMessage: RuntimeMessage | unknown, sender
       return { renamed: true, metrics };
     }
     case 'REMOVE_METRIC': {
-      const staged = stagedSession(message, sender);
+      const staged = await stagedSession(message, sender);
       if (staged) {
         staged.session.metrics = staged.session.metrics.filter((metric) => metric.metricId !== message.metricId);
         delete staged.session.liveReads[message.metricId];
-        teachSessions.set(staged.tabId, staged.session);
+        await setTeachSession(staged.tabId, staged.session);
         return { removed: true, metrics: staged.session.metrics };
       }
       const provider = await getProvider(message.providerId);
@@ -1156,18 +1241,18 @@ export async function handleMessage(rawMessage: RuntimeMessage | unknown, sender
       return { reset: true };
     }
     case 'DONE_TEACH': {
-      const staged = stagedSession(message, sender);
+      const staged = await stagedSession(message, sender);
       if (!staged) return { saved: false };
       const saved = await saveCompletedTeach(staged.tabId, staged.session);
       if (!saved) return { saved: false };
-      teachSessions.delete(staged.tabId);
+      await deleteTeachSession(staged.tabId);
       await restoreTeachOrigin(staged.tabId, staged.session.returnTabId, staged.session.closeTabOnExit);
       return { saved: true };
     }
     case 'CANCEL_TEACH': {
-      const staged = stagedSession(message, sender);
+      const staged = await stagedSession(message, sender);
       if (!staged) return { cancelled: false };
-      teachSessions.delete(staged.tabId);
+      await deleteTeachSession(staged.tabId);
       await restoreTeachOrigin(staged.tabId, staged.session.returnTabId, staged.session.closeTabOnExit);
       return { cancelled: true };
     }
@@ -1197,7 +1282,7 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
 
 chrome.tabs.onRemoved.addListener((tabId) => {
   pendingPickers.delete(tabId);
-  teachSessions.delete(tabId);
+  void deleteTeachSession(tabId);
   for (const [providerId, pending] of pendingRefreshes) {
     if (pending.tabId !== tabId) continue;
     const requestId = pending.requestId;
