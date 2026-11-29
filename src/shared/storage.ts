@@ -150,8 +150,15 @@ async function applyStarterProvidersUnlocked(
   const now = new Date().toISOString();
   let nextProviders = [...existingProviders];
   let baseOrder = existingProviders.length;
+  // A pack that repeats an id must not store two providers under that id (or replace twice):
+  // the first entry wins and later repeats are reported as skipped.
+  const appliedIds = new Set<string>();
 
   for (const remoteProvider of remote) {
+    if (appliedIds.has(remoteProvider.id)) {
+      skipped.push(remoteProvider.id);
+      continue;
+    }
     const existing = existingById.get(remoteProvider.id);
     if (!existing) {
       // Same write gate as upsertProvider: an entry that fails the schema would be dropped on
@@ -164,6 +171,7 @@ async function applyStarterProvidersUnlocked(
       nextProviders.push(candidate);
       baseOrder += 1;
       added.push(candidate.id);
+      appliedIds.add(candidate.id);
       continue;
     }
     if (!replaceExisting) {
@@ -189,6 +197,7 @@ async function applyStarterProvidersUnlocked(
     }
     nextProviders = nextProviders.map((provider) => (provider.id === merged.id ? merged : provider));
     replaced.push(remoteProvider.id);
+    appliedIds.add(remoteProvider.id);
   }
 
   if (added.length === 0 && replaced.length === 0) {
