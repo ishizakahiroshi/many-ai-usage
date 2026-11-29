@@ -18,7 +18,10 @@ function isYear(value: number, raw: string): boolean {
 
 function numberValue(value: string | null | undefined): number | null {
   if (!value) return null;
-  const normalized = value.replace(/,/g, '');
+  const trimmed = value.trim();
+  // '12,5' / '45,0' use the comma as the decimal mark (fr/de UIs). A three-digit group after the
+  // comma ('1,250') stays a thousands separator.
+  const normalized = /^-?\d+,\d{1,2}$/.test(trimmed) ? trimmed.replace(',', '.') : value.replace(/,/g, '');
   const match = normalized.match(new RegExp(NUMBER));
   if (!match) return null;
   const number = Number(match[0]);
