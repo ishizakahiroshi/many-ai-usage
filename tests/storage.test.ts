@@ -161,6 +161,36 @@ describe('provider ordering persistence', () => {
       .toEqual([['sample:two', 'Updated two']]);
   });
 
+  it('refuses to write a provider that would fail validation on the next read', async () => {
+    state.providers = [provider('sample:one', 0)];
+    const before = structuredClone(state.providers);
+    const invalid = {
+      ...provider('sample:one', 0),
+      mode: 'taught' as const,
+      metrics: [{
+        metricId: 'oversized',
+        label: 'Synthetic usage',
+        kind: 'percent' as const,
+        unit: 'percent' as const,
+        valueAnchor: { selectors: ['p'], role: 'r'.repeat(161) },
+        enabled: true,
+      }],
+    };
+    expect(await upsertProvider(invalid)).toBe(false);
+    expect(state.providers).toEqual(before);
+    expect(await getProviders()).toHaveLength(1);
+    expect(await upsertProvider({ ...provider('sample:one', 0), displayName: 'Renamed' })).toBe(true);
+    expect((await getProviders())[0]?.displayName).toBe('Renamed');
+  });
+
+  it('skips starter providers that would fail validation instead of storing them', async () => {
+    state.providers = [];
+    const invalid = { ...provider('sample:bad', 0), displayName: '' };
+    const result = await applyStarterProviders([invalid, provider('sample:good', 1)]);
+    expect(result).toEqual({ added: ['sample:good'], skipped: ['sample:bad'], replaced: [] });
+    expect((await getProviders()).map((item) => item.id)).toEqual(['sample:good']);
+  });
+
   it('migrates pre-v2 combined snapshots/runtimeStates objects to per-provider keys without losing data', async () => {
     // Simulate an existing install from before the per-provider-key change.
     state.providers = [provider('sample:one', 0)];

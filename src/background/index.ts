@@ -8,9 +8,11 @@ import {
   PROVIDER_COLLECTION_MAX_LENGTH,
   PROVIDER_ID_MAX_LENGTH,
   safeParseAccountAnchor,
+  safeParseAnchor,
   safeParseProvider,
   safeParseRemoteProvider,
   safeParseSnapshot,
+  safeParseTaughtMetric,
   type MetricUnit,
   type NormalizedMetric,
   type NormalizedSnapshot,
@@ -804,7 +806,8 @@ async function saveCompletedTeach(tabId: number, session: TeachSession): Promise
   }
   const now = new Date().toISOString();
   const nextProvider = { ...provider, mode: 'taught' as const, metrics, updatedAt: now };
-  await upsertProvider(nextProvider);
+  // A provider that would fail the schema is not written; report the failure instead of saved:true.
+  if (!(await upsertProvider(nextProvider))) return false;
   // Persist values observed at click time so the dashboard is not empty when re-query fails on SPA pages.
   const liveSnapshot = snapshotFromLiveReads(nextProvider, session, now);
   if (liveSnapshot) {
@@ -921,12 +924,13 @@ export async function handleMessage(rawMessage: RuntimeMessage | unknown, sender
       if (!accountAnchor) return { saved: false };
       const accountKeyHash = await hashAccountKey(message.text, await getAccountSalt());
       if (!accountKeyHash) return { saved: false };
-      await upsertProvider({
+      const accountWritten = await upsertProvider({
         ...provider,
         accountAnchor,
         accountKeyHash,
         updatedAt: new Date().toISOString(),
       });
+      if (!accountWritten) return { saved: false };
       const teachTabId = sender?.tab?.id;
       if (teachTabId != null) {
         const session = teachSessions.get(teachTabId);
@@ -996,7 +1000,7 @@ export async function handleMessage(rawMessage: RuntimeMessage | unknown, sender
         return { saved: false, error: 'invalid_provider' };
       }
       const previous = await getProvider(provider.id);
-      await upsertProvider(provider);
+      if (!(await upsertProvider(provider))) return { saved: false, error: 'invalid_provider' };
       if (previous && previous.url !== provider.url) await clearSnapshot(provider.id);
       if (message.permissionGranted) await syncPermission(provider.id, true);
       else await setRuntimeState({ ...makeRuntimeState(provider.id, 'needs_permission'), errorLabel: 'Host permission is required to read this page.' });
@@ -1032,6 +1036,13 @@ export async function handleMessage(rawMessage: RuntimeMessage | unknown, sender
     case 'START_PICKER':
       return startPicker(message.providerId, message.metricId, sender, message.pickerMode);
     case 'SAVE_METRIC': {
+      // Page-derived anchors must fit the stored schema, or Done would write a provider that the
+      // next read drops (and the next write then erases).
+      const stagedMetric = safeParseTaughtMetric(message.metric);
+      if (!stagedMetric) {
+        const current = stagedSession(message, sender);
+        return { saved: false, error: 'invalid_metric', metrics: current?.session.metrics ?? [] };
+      }
       let staged = stagedSession(message, sender);
       // Recover a teach session if the tab still has the picker but pendingPicker was lost (SPA reloads, race on tabs.create).
       if (!staged && sender?.tab?.id != null) {
@@ -1048,11 +1059,11 @@ export async function handleMessage(rawMessage: RuntimeMessage | unknown, sender
         staged = { tabId: sender.tab.id, session: recovered };
       }
       if (!staged) return { saved: false, metrics: [] };
-      const index = staged.session.metrics.findIndex((metric) => metric.metricId === message.metric.metricId);
-      if (index >= 0) staged.session.metrics[index] = message.metric;
-      else staged.session.metrics.push(message.metric);
+      const index = staged.session.metrics.findIndex((metric) => metric.metricId === stagedMetric.metricId);
+      if (index >= 0) staged.session.metrics[index] = stagedMetric;
+      else staged.session.metrics.push(stagedMetric);
       if (message.liveRead && message.liveRead.value != null) {
-        staged.session.liveReads[message.metric.metricId] = {
+        staged.session.liveReads[stagedMetric.metricId] = {
           value: message.liveRead.value,
           used: message.liveRead.used,
           remaining: message.liveRead.remaining,
@@ -1072,7 +1083,9 @@ export async function handleMessage(rawMessage: RuntimeMessage | unknown, sender
       const provider = await getProvider(message.providerId);
       const existing = provider?.metrics.find((metric) => metric.metricId === message.metricId);
       if (!existing) return { saved: false, metrics: [] };
-      staged.session.metrics = [{ ...existing, resetAnchor: message.resetAnchor }];
+      const resetAnchor = safeParseAnchor(message.resetAnchor);
+      if (!resetAnchor) return { saved: false, error: 'invalid_metric', metrics: staged.session.metrics };
+      staged.session.metrics = [{ ...existing, resetAnchor }];
       teachSessions.set(staged.tabId, staged.session);
       return { saved: true, metrics: staged.session.metrics };
     }
@@ -1088,7 +1101,9 @@ export async function handleMessage(rawMessage: RuntimeMessage | unknown, sender
       const provider = await getProvider(message.providerId);
       if (!provider || !provider.metrics.some((metric) => metric.metricId === message.metricId)) return { renamed: false, metrics: [] };
       const metrics = provider.metrics.map((metric) => metric.metricId === message.metricId ? { ...metric, label, windowLabel: label } : metric);
-      await upsertProvider({ ...provider, metrics, updatedAt: new Date().toISOString() });
+      if (!(await upsertProvider({ ...provider, metrics, updatedAt: new Date().toISOString() }))) {
+        return { renamed: false, metrics: provider.metrics };
+      }
       const snapshot = await getSnapshot(provider.id);
       if (snapshot) {
         await setSnapshot({
@@ -1110,7 +1125,7 @@ export async function handleMessage(rawMessage: RuntimeMessage | unknown, sender
       if (!provider) return { removed: false };
       const metrics = provider.metrics.filter((metric) => metric.metricId !== message.metricId);
       if (metrics.length === provider.metrics.length) return { removed: false };
-      await upsertProvider({ ...provider, metrics, updatedAt: new Date().toISOString() });
+      if (!(await upsertProvider({ ...provider, metrics, updatedAt: new Date().toISOString() }))) return { removed: false };
       await clearSnapshot(provider.id);
       const state = await getRuntimeState(provider.id);
       await setRuntimeState({ ...state, status: 'never_seen', errorLabel: null });
@@ -1120,12 +1135,13 @@ export async function handleMessage(rawMessage: RuntimeMessage | unknown, sender
       const provider = await getProvider(message.providerId);
       if (!provider) return { reset: false };
       // Drop broken taught anchors so the next Track starts clean (user is stuck on "Grok Build not read").
-      await upsertProvider({
+      const resetWritten = await upsertProvider({
         ...provider,
         metrics: [],
         mode: 'auto',
         updatedAt: new Date().toISOString(),
       });
+      if (!resetWritten) return { reset: false };
       await clearSnapshot(provider.id);
       const state = await getRuntimeState(provider.id);
       await setRuntimeState({

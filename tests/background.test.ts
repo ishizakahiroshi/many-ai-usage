@@ -470,6 +470,60 @@ describe('background continuous teach sessions', () => {
     })).toEqual({ ok: false, error: 'invalid_capture_result' });
   });
 
+  it('rejects staged metrics and reset anchors that exceed the stored schema bounds', async () => {
+    state.providers[0].metrics = [metric('weekly', 'Weekly quota')];
+    await openTeachSession();
+    const sender = { tab: { id: 99 } } as chrome.runtime.MessageSender;
+    const oversized = metric('taught-long', 'Long selector');
+    oversized.valueAnchor = { selectors: [`p#${'x'.repeat(2_100)}`], role: 'r'.repeat(161) };
+    expect(await background.handleMessage({
+      type: 'SAVE_METRIC',
+      providerId: 'fixture:continuous',
+      metric: oversized,
+      liveRead: { value: 10, used: null, remaining: 10, total: 100, unit: 'percent', evidence: '10%', semanticSignals: ['remaining'] },
+    }, sender)).toMatchObject({ saved: false, error: 'invalid_metric' });
+    expect(await background.handleMessage({ type: 'DONE_TEACH', providerId: 'fixture:continuous' }, sender))
+      .toEqual({ saved: false });
+    // The provider stays readable with its earlier metric.
+    const dashboard = await background.handleMessage({ type: 'GET_DASHBOARD' }) as { providers: ProviderConfig[] };
+    expect(dashboard.providers).toHaveLength(1);
+    expect(dashboard.providers[0]?.metrics.map((item) => item.metricId)).toEqual(['weekly']);
+  });
+
+  it('rejects an oversized reset anchor before it reaches storage', async () => {
+    state.providers[0].metrics = [metric('weekly', 'Weekly quota')];
+    (chrome.tabs.query as any) = vi.fn(async () => []);
+    await background.startPicker('fixture:continuous', 'weekly', undefined, 'reset');
+    updated?.(99, { status: 'complete' }, { id: 99, url: 'https://example.test/usage' } as chrome.tabs.Tab);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const sender = { tab: { id: 99 } } as chrome.runtime.MessageSender;
+    expect(await background.handleMessage({
+      type: 'SAVE_RESET_ANCHOR',
+      providerId: 'fixture:continuous',
+      metricId: 'weekly',
+      resetAnchor: { selectors: ['#reset'], tagName: `x-${'w'.repeat(100)}` },
+    }, sender)).toMatchObject({ saved: false });
+    const dashboard = await background.handleMessage({ type: 'GET_DASHBOARD' }) as { providers: ProviderConfig[] };
+    expect(dashboard.providers).toHaveLength(1);
+  });
+
+  it('reports Done as not saved when the merged provider would no longer validate', async () => {
+    state.providers[0].metrics = Array.from({ length: 128 }, (_, index) => metric(`m-${index}`, `Metric ${index}`));
+    await openTeachSession();
+    const sender = { tab: { id: 99 } } as chrome.runtime.MessageSender;
+    await background.handleMessage({
+      type: 'SAVE_METRIC',
+      providerId: 'fixture:continuous',
+      metric: metric('one-too-many', 'One too many'),
+      liveRead: { value: 10, used: null, remaining: 10, total: 100, unit: 'percent', evidence: '10%', semanticSignals: ['remaining'] },
+    }, sender);
+    expect(await background.handleMessage({ type: 'DONE_TEACH', providerId: 'fixture:continuous' }, sender))
+      .toEqual({ saved: false });
+    const dashboard = await background.handleMessage({ type: 'GET_DASHBOARD' }) as { providers: ProviderConfig[] };
+    expect(dashboard.providers).toHaveLength(1);
+    expect(dashboard.providers[0]?.metrics).toHaveLength(128);
+  });
+
   it('opens options by re-navigating an existing tab (zombie after extension reload)', async () => {
     const create = createTab;
     create.mockClear();

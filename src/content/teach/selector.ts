@@ -1,7 +1,15 @@
-import type { AnchorFingerprint } from '../../shared/schema';
+import {
+  ANCHOR_ROLE_MAX_LENGTH,
+  ANCHOR_SELECTOR_MAX_LENGTH,
+  ANCHOR_TAG_NAME_MAX_LENGTH,
+  type AnchorFingerprint,
+} from '../../shared/schema';
 import { BREAKDOWN_LABEL_PATTERN } from './legend';
 
 const MAX_NEARBY_LABEL = 40;
+/** An id / aria-label segment longer than this is not used; the structural segment is used instead. */
+const MAX_ATTRIBUTE_SEGMENT = 256;
+const MAX_SEGMENT_TAG = ANCHOR_TAG_NAME_MAX_LENGTH;
 /** Tailwind / utility classes change often on SPAs (Grok/Codex) — do not put them in taught selectors. */
 const UTILITY_CLASS = /^(?:!)?(?:sm:|md:|lg:|xl:|2xl:)?(?:flex|inline-flex|inline|block|grid|contents|hidden|items-|justify-|self-|text-|font-|leading-|tracking-|gap-|space-|p[trblxy]?-|m[trblxy]?-|w-|h-|min-|max-|rounded|border|bg-|shadow|opacity|overflow|truncate|tabular|whitespace|col-|row-|grow|shrink|basis-|z-|top-|left-|right-|bottom-|inset-|relative|absolute|fixed|sticky|pointer-|select-|cursor-|transition|duration|ease-|animate-|ring-|outline-|sr-only|not-sr-only)/i;
 
@@ -77,15 +85,25 @@ function combinations(values: string[], size: number): string[][] {
 }
 
 function segment(element: Element, root: Document): string {
-  const tag = element.tagName.toLowerCase();
+  const rawTag = element.tagName.toLowerCase();
+  if (rawTag.length > MAX_SEGMENT_TAG) {
+    // A very long custom-element name would push the selector past the stored bound.
+    const children = element.parentElement ? Array.from(element.parentElement.children) : [element];
+    return `:nth-child(${Math.max(children.indexOf(element) + 1, 1)})`;
+  }
+  const tag = rawTag;
   const id = element.getAttribute('id');
-  if (id && root.querySelectorAll(`#${escapeCss(id)}`).length === 1) return `${tag}#${escapeCss(id)}`;
+  if (id) {
+    const idSegment = `${tag}#${escapeCss(id)}`;
+    // Long ids/labels fall through to the structural segment so the stored selector stays bounded.
+    if (idSegment.length <= MAX_ATTRIBUTE_SEGMENT && root.querySelectorAll(`#${escapeCss(id)}`).length === 1) return idSegment;
+  }
 
   const ariaLabel = element.getAttribute('aria-label');
   if (ariaLabel) {
     const ariaSel = `${tag}[aria-label="${escapeCss(ariaLabel)}"]`;
     try {
-      if (root.querySelectorAll(ariaSel).length === 1) return ariaSel;
+      if (ariaSel.length <= MAX_ATTRIBUTE_SEGMENT && root.querySelectorAll(ariaSel).length === 1) return ariaSel;
     } catch {
       /* ignore invalid */
     }
@@ -126,10 +144,14 @@ export function createAnchorFingerprint(element: Element, root: Document = eleme
     current = current.parentElement;
   }
   const selector = segments.join(' > ');
+  const tagName = element.tagName.toLowerCase();
+  const role = element.getAttribute('role') ?? undefined;
   return {
-    selectors: selector ? [selector] : [],
-    tagName: element.tagName.toLowerCase(),
-    role: element.getAttribute('role') ?? undefined,
+    // Values beyond the stored schema bounds are left out (fingerprint/label recovery still applies)
+    // rather than saved, because an out-of-bounds anchor makes the whole provider unreadable.
+    selectors: selector && selector.length <= ANCHOR_SELECTOR_MAX_LENGTH ? [selector] : [],
+    tagName: tagName.length <= ANCHOR_TAG_NAME_MAX_LENGTH ? tagName : undefined,
+    role: role != null && role.length <= ANCHOR_ROLE_MAX_LENGTH ? role : undefined,
     textFingerprint: textFingerprint(boundedElementText(element, 240) ?? ''),
     nearbyLabel: nearbyText(element),
   };
