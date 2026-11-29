@@ -690,7 +690,11 @@ describe('background continuous teach sessions', () => {
     const original = metric('taught-rolling', 'ローリング利用量');
     original.valueAnchor = { selectors: ['#old'], tagName: 'span' };
     state.providers[0].metrics = [original];
-    await openTeachSession();
+    // Re-teach starts the picker for that metric id (options / popup "Re-teach").
+    (chrome.tabs.query as any) = vi.fn(async () => []);
+    await background.startPicker('fixture:continuous', 'taught-rolling');
+    updated?.(99, { status: 'complete' }, { id: 99, url: 'https://example.test/usage' } as chrome.tabs.Tab);
+    await new Promise((resolve) => setTimeout(resolve, 0));
     const sender = { tab: { id: 99 } } as chrome.runtime.MessageSender;
     const reteach = metric('taught-rolling', 'ローリング利用量');
     reteach.valueAnchor = { selectors: ['#new'], tagName: 'span' };
@@ -705,6 +709,51 @@ describe('background continuous teach sessions', () => {
     expect(saved).toHaveLength(1);
     expect(saved[0]?.metricId).toBe('taught-rolling');
     expect(saved[0]?.valueAnchor?.selectors).toEqual(['#new']);
+  });
+
+  it('keeps sibling values whose generated metricId collides as separate metrics', async () => {
+    // Two rows whose labels and selectors differ only by digits hash to the same generated id.
+    const earlier = metric('taught-collide', 'GPT');
+    earlier.valueAnchor = { selectors: ['li:nth-of-type(1) > span:nth-of-type(2)'] };
+    state.providers[0].metrics = [earlier];
+    await openTeachSession();
+    const sender = { tab: { id: 99 } } as chrome.runtime.MessageSender;
+    const sibling = metric('taught-collide', 'GPT');
+    sibling.valueAnchor = { selectors: ['li:nth-of-type(3) > span:nth-of-type(2)'] };
+    const third = metric('taught-collide', 'GPT');
+    third.valueAnchor = { selectors: ['li:nth-of-type(5) > span:nth-of-type(2)'] };
+    const liveRead = { value: 5, used: null, remaining: 5, total: 100, unit: 'percent' as const, evidence: '5%', semanticSignals: ['remaining'] };
+    await background.handleMessage({ type: 'SAVE_METRIC', providerId: 'fixture:continuous', metric: sibling, liveRead }, sender);
+    const reply = await background.handleMessage({ type: 'SAVE_METRIC', providerId: 'fixture:continuous', metric: third, liveRead }, sender) as { metrics: TaughtMetric[] };
+    expect(reply.metrics).toHaveLength(2);
+    // Clicking the same element again replaces its staged entry instead of adding a third.
+    await background.handleMessage({ type: 'SAVE_METRIC', providerId: 'fixture:continuous', metric: { ...sibling }, liveRead }, sender);
+    await background.handleMessage({ type: 'DONE_TEACH', providerId: 'fixture:continuous' }, sender);
+    const saved = state.providers[0].metrics as TaughtMetric[];
+    expect(saved).toHaveLength(3);
+    expect(new Set(saved.map((item) => item.metricId)).size).toBe(3);
+    expect(saved.find((item) => item.metricId === 'taught-collide')?.valueAnchor?.selectors).toEqual(['li:nth-of-type(1) > span:nth-of-type(2)']);
+    expect(saved.map((item) => item.valueAnchor?.selectors[0]).sort()).toEqual([
+      'li:nth-of-type(1) > span:nth-of-type(2)',
+      'li:nth-of-type(3) > span:nth-of-type(2)',
+      'li:nth-of-type(5) > span:nth-of-type(2)',
+    ]);
+  });
+
+  it('teaching the same element again in a later session replaces the earlier copy', async () => {
+    const earlier = metric('taught-collide', 'GPT');
+    earlier.valueAnchor = { selectors: ['li:nth-of-type(1) > span:nth-of-type(2)'] };
+    state.providers[0].metrics = [earlier];
+    const sibling = metric('taught-collide', 'GPT');
+    sibling.valueAnchor = { selectors: ['li:nth-of-type(3) > span:nth-of-type(2)'] };
+    const liveRead = { value: 5, used: null, remaining: 5, total: 100, unit: 'percent' as const, evidence: '5%', semanticSignals: ['remaining'] };
+    for (let round = 0; round < 2; round += 1) {
+      await openTeachSession();
+      const sender = { tab: { id: 99 } } as chrome.runtime.MessageSender;
+      await background.handleMessage({ type: 'SAVE_METRIC', providerId: 'fixture:continuous', metric: { ...sibling }, liveRead }, sender);
+      await background.handleMessage({ type: 'DONE_TEACH', providerId: 'fixture:continuous' }, sender);
+    }
+    expect(state.providers[0].metrics).toHaveLength(2);
   });
 
   describe('multi-account providers on one usage URL', () => {

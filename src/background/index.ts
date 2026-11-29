@@ -715,6 +715,37 @@ export async function startPicker(
     : { started: false, tabId: created.id, reason: 'content_script_unreachable' };
 }
 
+function valueSelector(metric: TaughtMetric): string {
+  return metric.valueAnchor?.selectors[0] ?? '';
+}
+
+/** FNV-1a over the exact text (no digit folding), so nth-of-type(1) and nth-of-type(3) differ. */
+function exactFingerprint(value: string): string {
+  let hash = 2166136261;
+  for (const character of value.slice(0, 2_048)) {
+    hash ^= character.charCodeAt(0);
+    hash = Math.imul(hash, 16777619);
+  }
+  return (hash >>> 0).toString(16).padStart(8, '0');
+}
+
+/**
+ * The picker's generated metricId folds digits before hashing, so sibling rows that differ only by
+ * a number get the same id and the later one silently replaced the earlier one. When the id is
+ * already used for a different element, give this one a distinct id derived from the exact
+ * selector. An explicit re-teach (the session was started for this metric id) keeps the id.
+ */
+async function distinctMetricId(metric: TaughtMetric, session: TeachSession, providerId: string): Promise<TaughtMetric> {
+  if (session.metricId === metric.metricId) return metric;
+  const provider = await getProvider(providerId);
+  const known = [...session.metrics, ...(provider?.metrics ?? [])];
+  const selector = valueSelector(metric);
+  const usedElsewhere = known.some((item) => item.metricId === metric.metricId && valueSelector(item) !== selector);
+  if (!usedElsewhere) return metric;
+  const suffix = `-${exactFingerprint(`${metric.label}:${selector}`)}`;
+  return { ...metric, metricId: `${metric.metricId.slice(0, PROVIDER_ID_MAX_LENGTH - suffix.length)}${suffix}` };
+}
+
 async function stagedSession(message: { providerId: string }, sender?: chrome.runtime.MessageSender) {
   const tabId = sender?.tab?.id;
   if (tabId == null) return null;
@@ -1143,11 +1174,12 @@ export async function handleMessage(rawMessage: RuntimeMessage | unknown, sender
         staged = { tabId: sender.tab.id, session: recovered };
       }
       if (!staged) return { saved: false, metrics: [] };
-      const index = staged.session.metrics.findIndex((metric) => metric.metricId === stagedMetric.metricId);
-      if (index >= 0) staged.session.metrics[index] = stagedMetric;
-      else staged.session.metrics.push(stagedMetric);
+      const resolved = await distinctMetricId(stagedMetric, staged.session, message.providerId);
+      const index = staged.session.metrics.findIndex((metric) => metric.metricId === resolved.metricId);
+      if (index >= 0) staged.session.metrics[index] = resolved;
+      else staged.session.metrics.push(resolved);
       if (message.liveRead && message.liveRead.value != null) {
-        staged.session.liveReads[stagedMetric.metricId] = {
+        staged.session.liveReads[resolved.metricId] = {
           value: message.liveRead.value,
           used: message.liveRead.used,
           remaining: message.liveRead.remaining,
