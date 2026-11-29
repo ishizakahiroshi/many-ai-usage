@@ -711,6 +711,88 @@ describe('background continuous teach sessions', () => {
     expect(saved[0]?.valueAnchor?.selectors).toEqual(['#new']);
   });
 
+  function storedSnapshot(values: Record<string, number>) {
+    return {
+      providerId: 'fixture:continuous',
+      displayName: 'Synthetic AI',
+      capturedAt: '2026-07-16T00:00:00.000Z',
+      source: 'user_taught',
+      status: 'ok',
+      metrics: Object.entries(values).map(([id, remaining]) => ({
+        id,
+        label: id,
+        kind: 'percent',
+        unit: 'percent',
+        window: { id, label: id },
+        used: null,
+        remaining,
+        total: 100,
+        resetAt: null,
+        resetLabel: null,
+        confidence: 'taught',
+        evidence: { value: `${remaining}%`, label: id, reset: null, semanticSignals: ['remaining'] },
+      })),
+      warningReason: null,
+      lastFailureReason: null,
+    };
+  }
+
+  function okRuntimeState() {
+    return {
+      providerId: 'fixture:continuous',
+      lastAttemptAt: null,
+      lastSuccessAt: null,
+      lastFailureAt: null,
+      status: 'ok',
+      stale: false,
+      confidence: 'taught',
+      evidenceSummary: [],
+      retryAfter: null,
+      pageBinding: 'bound',
+      errorLabel: null,
+      consecutiveFailures: 0,
+    };
+  }
+
+  it('keeps earlier metric values on the dashboard when Done adds one more metric', async () => {
+    state.providers[0] = { ...provider(), mode: 'taught', metrics: [metric('a', 'A'), metric('b', 'B')] };
+    state['snapshot:fixture:continuous'] = storedSnapshot({ a: 40, b: 50 });
+    state['runtimeState:fixture:continuous'] = okRuntimeState();
+    await openTeachSession();
+    const sender = { tab: { id: 99 } } as chrome.runtime.MessageSender;
+    await background.handleMessage({
+      type: 'SAVE_METRIC',
+      providerId: 'fixture:continuous',
+      metric: metric('c', 'C'),
+      liveRead: { value: 60, used: null, remaining: 60, total: 100, unit: 'percent', evidence: '60%', semanticSignals: ['remaining'] },
+    }, sender);
+    await background.handleMessage({
+      type: 'SAVE_METRIC',
+      providerId: 'fixture:continuous',
+      metric: metric('a', 'A'),
+      liveRead: { value: 45, used: null, remaining: 45, total: 100, unit: 'percent', evidence: '45%', semanticSignals: ['remaining'] },
+    }, sender);
+    await background.handleMessage({ type: 'DONE_TEACH', providerId: 'fixture:continuous' }, sender);
+    const values = Object.fromEntries((state['snapshot:fixture:continuous'].metrics as Array<{ id: string; remaining: number }>)
+      .map((item) => [item.id, item.remaining]));
+    expect(values).toEqual({ a: 45, b: 50, c: 60 });
+  });
+
+  it('keeps the dashboard values when Done re-teaches only a reset anchor', async () => {
+    state.providers[0] = { ...provider(), mode: 'taught', metrics: [metric('weekly', 'Weekly quota')] };
+    state['snapshot:fixture:continuous'] = storedSnapshot({ weekly: 62 });
+    state['runtimeState:fixture:continuous'] = okRuntimeState();
+    (chrome.tabs.query as any) = vi.fn(async () => []);
+    await background.startPicker('fixture:continuous', 'weekly', undefined, 'reset');
+    updated?.(99, { status: 'complete' }, { id: 99, url: 'https://example.test/usage' } as chrome.tabs.Tab);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const sender = { tab: { id: 99 } } as chrome.runtime.MessageSender;
+    await background.handleMessage({ type: 'SAVE_RESET_ANCHOR', providerId: 'fixture:continuous', metricId: 'weekly', resetAnchor: { selectors: ['#reset'] } }, sender);
+    await background.handleMessage({ type: 'DONE_TEACH', providerId: 'fixture:continuous' }, sender);
+    expect(state['runtimeState:fixture:continuous'].status).not.toBe('never_seen');
+    expect(state['snapshot:fixture:continuous'].metrics[0].remaining).toBe(62);
+  });
+
   it('keeps sibling values whose generated metricId collides as separate metrics', async () => {
     // Two rows whose labels and selectors differ only by digits hash to the same generated id.
     const earlier = metric('taught-collide', 'GPT');

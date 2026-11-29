@@ -902,6 +902,22 @@ function snapshotFromLiveReads(provider: ProviderConfig, session: TeachSession, 
   };
 }
 
+/** Merge a Done snapshot with the stored one by metric id, keeping only metrics the provider still has. */
+async function withEarlierTeachValues(provider: ProviderConfig, fresh: NormalizedSnapshot): Promise<NormalizedSnapshot> {
+  const previous = await getSnapshot(provider.id);
+  if (!previous || previous.metrics.length === 0) return fresh;
+  const freshById = new Map(fresh.metrics.map((metric) => [metric.id, metric]));
+  const earlierById = new Map(previous.metrics.map((metric) => [metric.id, metric]));
+  const metrics: NormalizedMetric[] = [];
+  for (const taught of provider.metrics) {
+    const value = freshById.get(taught.metricId) ?? earlierById.get(taught.metricId);
+    if (value) metrics.push(value);
+  }
+  const known = new Set(provider.metrics.map((metric) => metric.metricId));
+  for (const metric of fresh.metrics) if (!known.has(metric.id)) metrics.push(metric);
+  return { ...fresh, metrics };
+}
+
 async function saveCompletedTeach(tabId: number, session: TeachSession): Promise<boolean> {
   const provider = await getProvider(session.providerId);
   if (!provider) return false;
@@ -922,8 +938,10 @@ async function saveCompletedTeach(tabId: number, session: TeachSession): Promise
   // A provider that would fail the schema is not written; report the failure instead of saved:true.
   if (!(await upsertProvider(nextProvider))) return false;
   // Persist values observed at click time so the dashboard is not empty when re-query fails on SPA pages.
-  const liveSnapshot = snapshotFromLiveReads(nextProvider, session, now);
-  if (liveSnapshot) {
+  const sessionSnapshot = snapshotFromLiveReads(nextProvider, session, now);
+  if (sessionSnapshot) {
+    // The session only holds the metrics clicked this time; keep the stored values of the others.
+    const liveSnapshot = await withEarlierTeachValues(nextProvider, sessionSnapshot);
     await updateFromSnapshot(nextProvider.id, liveSnapshot);
     diagLog('bg.teach.live-snapshot', {
       providerId: nextProvider.id,
@@ -935,8 +953,12 @@ async function saveCompletedTeach(tabId: number, session: TeachSession): Promise
       /* live snapshot already stored */
     });
   } else {
-    const state = await getRuntimeState(provider.id);
-    await setRuntimeState({ ...state, status: 'never_seen', confidence: 'taught', errorLabel: null, consecutiveFailures: 0 });
+    // e.g. only a reset anchor was re-taught: values already on the dashboard stay visible.
+    const previous = await getSnapshot(provider.id);
+    if (!previous || previous.metrics.length === 0) {
+      const state = await getRuntimeState(provider.id);
+      await setRuntimeState({ ...state, status: 'never_seen', confidence: 'taught', errorLabel: null, consecutiveFailures: 0 });
+    }
     try {
       await chrome.tabs.sendMessage(tabId, { type: 'CAPTURE_NOW', providerId: nextProvider.id });
     } catch {
