@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "generated": {
-    "commit": "e0c59238710fd5a3f2049aa13b4e2482e1f24d56",
+    "commit": "4de8ae19b8ba019d58164f6e1e1bea73dbee8ea2",
     "dirty": true,
     "tool": "omitnix 0.1.4",
     "partial": false,
@@ -138,8 +138,8 @@
     "discovery_note": ""
   },
   "coverage": {
-    "discovered": 126,
-    "analyzed": 66,
+    "discovered": 127,
+    "analyzed": 67,
     "unresolved": 2,
     "unknown": 1,
     "unclaimed": 57,
@@ -2361,6 +2361,36 @@
         "summary": {
           "state": "value",
           "value": "Observation-only microbench (bug triage: freeze when adding Grok / heavy SPA pages)."
+        },
+        "authentication": {
+          "state": "not_configured"
+        },
+        "authorization": {
+          "state": "not_configured"
+        },
+        "reads": {
+          "state": "none_observed",
+          "value": []
+        },
+        "writes": {
+          "state": "none_observed",
+          "value": []
+        },
+        "screen_to_api": {
+          "state": "none_observed",
+          "value": []
+        }
+      },
+      "unresolved": []
+    },
+    {
+      "path": "tests/popup-issue-card.test.ts",
+      "adapter": "tsjs",
+      "status": "analyzed",
+      "fields": {
+        "summary": {
+          "state": "none_observed",
+          "value": null
         },
         "authentication": {
           "state": "not_configured"

@@ -1,0 +1,76 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const sendMessage = vi.fn();
+
+vi.mock('../src/shared/runtime', () => ({ sendMessage: (message: unknown) => sendMessage(message) }));
+vi.mock('../src/shared/i18n', () => ({
+  initI18n: async () => ({ t: (key: string) => key, locale: 'en', catalog: null }),
+  listLocales: () => [],
+  setStoredUiLocale: async () => undefined,
+  UI_LOCALE_STORAGE_KEY: 'uiLocale',
+}));
+
+const dashboard = {
+  providers: [{ id: 'fabrikam', displayName: 'Fabrikam Chat', url: 'https://chat.example.com/usage', metrics: [] }],
+  snapshots: {},
+  runtimeStates: { fabrikam: { status: 'needs_permission', confidence: 'low' } },
+};
+
+beforeEach(() => {
+  sendMessage.mockReset();
+  sendMessage.mockImplementation(async (message: { type: string }) => {
+    if (message.type === 'GET_DASHBOARD') return dashboard;
+    if (message.type === 'OPEN_OPTIONS') return { opened: true, tabId: 1 };
+    return undefined;
+  });
+  vi.stubGlobal('chrome', {
+    runtime: { getManifest: () => ({ version: '0.0.0' }), getURL: (path: string) => `chrome-extension://test/${path}` },
+    storage: { onChanged: { addListener: vi.fn(), removeListener: vi.fn() } },
+    tabs: { create: vi.fn() },
+    permissions: { contains: vi.fn(async () => false), request: vi.fn(async () => false) },
+  });
+  document.body.innerHTML = '<div id="app"></div>';
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.resetModules();
+  document.body.innerHTML = '';
+});
+
+async function openIssueCard(): Promise<HTMLElement> {
+  await import('../src/popup/main');
+  const toggle = await vi.waitFor(() => {
+    const button = document.querySelector<HTMLButtonElement>('.issues-toggle');
+    if (!button) throw new Error('issues toggle not rendered yet');
+    return button;
+  });
+  toggle.click();
+  return vi.waitFor(() => {
+    const card = document.querySelector<HTMLElement>('.issue-card');
+    if (!card) throw new Error('issue card not rendered yet');
+    return card;
+  });
+}
+
+function buttonLabels(card: HTMLElement): string[] {
+  return [...card.querySelectorAll('button')].map((button) => button.textContent ?? '');
+}
+
+describe('popup issue card for a provider that needs permission', () => {
+  it('offers no delete button, so one click cannot drop taught values and account marks', async () => {
+    const card = await openIssueCard();
+    expect(buttonLabels(card)).not.toContain('common.delete');
+  });
+
+  it('sends the user to that provider in settings, where deleting asks for confirmation', async () => {
+    const card = await openIssueCard();
+    const settings = [...card.querySelectorAll('button')].find((button) => button.textContent === 'popup.settings');
+    expect(settings).toBeDefined();
+    settings!.click();
+    await vi.waitFor(() => {
+      expect(sendMessage).toHaveBeenCalledWith({ type: 'OPEN_OPTIONS', providerId: 'fabrikam' });
+    });
+    expect(sendMessage.mock.calls.some(([message]) => (message as { type: string }).type === 'DELETE_PROVIDER')).toBe(false);
+  });
+});

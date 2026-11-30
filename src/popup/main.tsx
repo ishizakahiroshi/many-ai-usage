@@ -337,7 +337,8 @@ function IssueCard({ provider, snapshot, state, reload, t }: {
         {showTrack && <button class="primary-action" disabled={teachBusy} onClick={() => startTeach()}>{t('popup.track')}</button>}
         <button onClick={() => void sendMessage({ type: 'OPEN_PROVIDER', providerId: provider.id })}>{t('popup.open')}</button>
         <button onClick={() => refresh(provider.id, reload)}>{tile ? t('popup.reparse') : t('popup.capture')}</button>
-        {state.status === 'needs_permission' && <button class="danger-button" onClick={() => void sendMessage({ type: 'DELETE_PROVIDER', providerId: provider.id }).then(reload)}>{t('common.delete')}</button>}
+        {/* No delete here: it drops taught values and account marks with no undo, so it lives only in options behind a confirm. */}
+        {state.status === 'needs_permission' && <button onClick={() => openOptions(provider.id)}>{t('popup.settings')}</button>}
       </div>
     </article>
   );
