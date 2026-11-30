@@ -16,6 +16,16 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Check tag matches package version
+        shell: bash
+        run: |
+          set -euo pipefail
+          # The manifests cannot carry a pre-release suffix, so a suffixed tag stops here too.
+          expected="v$(node -p "require('./package.json').version")"
+          if [ "${GITHUB_REF_NAME}" != "${expected}" ]; then
+            echo "Tag ${GITHUB_REF_NAME} does not match package.json version ${expected}." >&2
+            exit 1
+          fi
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
         with:
           version: 10
@@ -94,7 +104,10 @@ jobs:
           tag="${GITHUB_REF_NAME}"
           mapfile -d "" assets < <(find release-assets -maxdepth 1 -type f -print0)
           [ "${#assets[@]}" -gt 0 ] || { echo "no release assets" >&2; exit 1; }
-          checksum_section=$'\n\n---\n\n## SHA-256 Checksums\n\n```\n'"$(cat release-assets/SHA256SUMS.txt)"$'\n```'
+          # The checksum section sits between these markers so a re-run replaces it instead of keeping stale values.
+          start_marker='<!-- sha256-checksums:start -->'
+          end_marker='<!-- sha256-checksums:end -->'
+          checksum_section="${start_marker}"$'\n## SHA-256 Checksums\n\n```\n'"$(cat release-assets/SHA256SUMS.txt)"$'\n```\n'"${end_marker}"
           if gh release view "$tag" >/dev/null 2>&1; then
             gh release upload "$tag" "${assets[@]}" --clobber
           else
@@ -102,6 +115,9 @@ jobs:
           fi
           body="$(gh release view "$tag" --json body --jq '.body')"
           case "$body" in
-            *"## SHA-256 Checksums"*) : ;;
-            *) gh release edit "$tag" --notes "${body}${checksum_section}" ;;
+            *"${start_marker}"*"${end_marker}"*)
+              notes="${body%%"${start_marker}"*}${checksum_section}${body#*"${end_marker}"}" ;;
+            *)
+              notes="${body}"$'\n\n---\n\n'"${checksum_section}" ;;
           esac
+          gh release edit "$tag" --notes "${notes}"

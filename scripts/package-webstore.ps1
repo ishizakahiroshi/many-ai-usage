@@ -18,6 +18,10 @@ if (-not $Version.StartsWith('v')) { $Version = "v$Version" }
 if ($Version -notmatch '^v\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$') {
   throw "Version must look like v1.2.3 or v1.2.3-beta.1 (got: $Version)"
 }
+# The archive name must describe what is inside it, so the requested version has to be the built one.
+if ($Version -ne "v$($manifest.version)") {
+  throw "Version $Version does not match the built manifest version v$($manifest.version)"
+}
 
 & (Join-Path $PSScriptRoot 'validate-extension.ps1') -Target $Target
 
