@@ -523,12 +523,35 @@ async function activatePickerOnTab(
   return false;
 }
 
+/**
+ * False when the page no longer has a picker (reloaded or navigated away without Done / Cancel).
+ * The content script is injected on demand, so no answer at all also means no picker. A reply
+ * without the flag is treated as open, so a staged session is never dropped on a guess.
+ */
+async function pickerStillOpen(tabId: number): Promise<boolean> {
+  try {
+    const reply = await chrome.tabs.sendMessage(tabId, { type: 'PING' }) as { pickerActive?: unknown } | undefined;
+    return reply?.pickerActive !== false;
+  } catch {
+    return false;
+  }
+}
+
 async function handleProviderTabReady(tabId: number, currentUrl: string, cookieStoreId?: string): Promise<void> {
   const providers = await providersForUrl(currentUrl, cookieStoreId);
   for (const provider of providers) {
     const pendingPicker = pendingPickers.get(tabId);
-    // An open teach session must not be disturbed by later complete/SPA events.
-    if (!pendingPicker && (await loadTeachSession(tabId))) continue;
+    // An open teach session must not be disturbed by later complete/SPA events. A session whose
+    // picker is gone is dropped instead: it is kept in storage.session, so leaving it would stop
+    // this tab from capturing for the rest of the browser session.
+    if (!pendingPicker) {
+      const session = await loadTeachSession(tabId);
+      if (session) {
+        if (await pickerStillOpen(tabId)) continue;
+        obsLog('bg.teach.orphan-session', { tabId, providerId: session.providerId });
+        await deleteTeachSession(tabId);
+      }
+    }
     // Prefer starting the picker before heavy capture so the teach UI is not delayed/hidden.
     if (pendingPicker?.providerId === provider.id) {
       await activatePickerOnTab(tabId, provider, pendingPicker);

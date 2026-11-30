@@ -635,6 +635,47 @@ describe('background continuous teach sessions', () => {
     expect(sendTabMessage).not.toHaveBeenCalledWith(99, expect.objectContaining({ type: 'START_PICKER' }));
   });
 
+  it('drops a teach session whose picker is gone after a reload, so the tab captures again', async () => {
+    const executeScript = vi.fn(async () => []);
+    (chrome as any).scripting.executeScript = executeScript;
+    await openTeachSession();
+    const sender = { tab: { id: 99 } } as chrome.runtime.MessageSender;
+    await background.handleMessage({ type: 'SAVE_METRIC', providerId: 'fixture:continuous', metric: metric('weekly', 'Weekly quota') }, sender);
+    // The worker was stopped while idle, then the user reloaded the teach tab without Done or
+    // Cancel: the page has no content script until it is injected again, and no picker after it.
+    vi.resetModules();
+    background = await import('../src/background/index');
+    await Promise.resolve();
+    executeScript.mockClear();
+    sendTabMessage.mockImplementation(async (_tabId: number, message: { type: string }) => {
+      if (message.type === 'PING') {
+        if (executeScript.mock.calls.length === 0) throw new Error('Receiving end does not exist');
+        return { ok: true, pickerActive: false };
+      }
+      return { ok: true };
+    });
+    updated?.(99, { status: 'complete' }, { id: 99, url: 'https://example.test/usage' } as chrome.tabs.Tab);
+    await vi.waitFor(() => expect(executeScript).toHaveBeenCalled());
+    expect(Object.keys(sessionState)).toHaveLength(0);
+    expect(await background.handleMessage({ type: 'DONE_TEACH', providerId: 'fixture:continuous' }, sender))
+      .toEqual({ saved: false });
+  });
+
+  it('keeps a teach session while its picker is still open on the page', async () => {
+    const executeScript = vi.fn(async () => []);
+    (chrome as any).scripting.executeScript = executeScript;
+    await openTeachSession();
+    executeScript.mockClear();
+    sendTabMessage.mockImplementation(async (_tabId: number, message: { type: string }) => {
+      if (message.type === 'PING') return { ok: true, pickerActive: true };
+      return { ok: true };
+    });
+    updated?.(99, { status: 'complete' }, { id: 99, url: 'https://example.test/usage' } as chrome.tabs.Tab);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(executeScript).not.toHaveBeenCalled();
+    expect(Object.keys(sessionState)).toHaveLength(1);
+  });
+
   it('re-teaches only the reset anchor and supports direct rename from options', async () => {
     state.providers[0].metrics = [metric('weekly', 'Weekly quota')];
     const renamed = await background.handleMessage({ type: 'RENAME_METRIC', providerId: 'fixture:continuous', metricId: 'weekly', label: 'Weekly remaining' }) as { renamed: boolean };
