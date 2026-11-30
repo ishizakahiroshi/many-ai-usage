@@ -122,17 +122,32 @@ const RELATIVE_JA_UNTIL = new RegExp(`(?:リセット|更新)\\s*まで\\s*((?:$
 const RELATIVE_PART_EN = new RegExp(`(${RELATIVE_AMOUNT})\\s*(${RELATIVE_UNIT_EN})\\b`, 'gi');
 const RELATIVE_PART_JA = new RegExp(`(${RELATIVE_AMOUNT})\\s*(${RELATIVE_UNIT_JA})`, 'g');
 
+/** Larger units rank higher: month > day > hour > minute. */
+function relativeUnitRank(unit: string): number {
+  if (/^(?:months?|mos?|(?:か|ヶ|箇)?月)$/.test(unit)) return 4;
+  if (/^(?:d|days?|日)$/.test(unit)) return 3;
+  if (/^(?:h|hrs?|hours?|時間)$/.test(unit)) return 2;
+  return 1;
+}
+
 /**
  * Every「amount + unit」pair of one contiguous countdown ('4 hr 52 min', '2時間30分後',
- * 'リセットまで 5 時間 20 分'), so the later units are not dropped.
+ * 'リセットまで 5 時間 20 分'), so the later units are not dropped. A countdown names each unit
+ * once, largest first, so a following quantity whose unit is not smaller than the previous one
+ * ('in 2 hours 30 days of history') belongs to other text and ends the countdown.
  */
 function relativeParts(text: string): Array<[number, string]> | null {
   const english = text.match(RELATIVE_EN);
   const japanese = english ? null : (text.match(RELATIVE_JA_AFTER) ?? text.match(RELATIVE_JA_UNTIL));
   const span = english?.[1] ?? japanese?.[1];
   if (!span) return null;
-  const parts = Array.from(span.matchAll(english ? RELATIVE_PART_EN : RELATIVE_PART_JA))
-    .map((part): [number, string] => [Number(part[1]), part[2]!.toLowerCase()]);
+  const parts: Array<[number, string]> = [];
+  for (const part of span.matchAll(english ? RELATIVE_PART_EN : RELATIVE_PART_JA)) {
+    const unit = part[2]!.toLowerCase();
+    const previous = parts.at(-1);
+    if (previous && relativeUnitRank(unit) >= relativeUnitRank(previous[1])) break;
+    parts.push([Number(part[1]), unit]);
+  }
   return parts.length > 0 ? parts : null;
 }
 

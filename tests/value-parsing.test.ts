@@ -29,6 +29,13 @@ describe('compound relative reset times', () => {
     expect(parseResetText('リセットまで 2 時間', now)).toBe(iso(2 * HOUR));
   });
 
+  it('stops at a following quantity whose unit is not smaller than the one before it', () => {
+    expect(parseResetText('Resets in 2 hours 30 days of history', now)).toBe(iso(2 * HOUR));
+    expect(parseResetText('Resets in 5 hours 2 d', now)).toBe(iso(5 * HOUR));
+    expect(parseResetText('Resets in 10 min 3 min', now)).toBe(iso(10 * MINUTE));
+    expect(parseResetText('Resets in 1 day 2 hours 5 min', now)).toBe(iso(26 * HOUR + 5 * MINUTE));
+  });
+
   it('does not guess when months are mixed with other units', () => {
     expect(parseResetText('Resets in 1 month 2 days', now)).toBeNull();
     expect(parseResetText('1ヶ月3日後にリセット', now)).toBeNull();
