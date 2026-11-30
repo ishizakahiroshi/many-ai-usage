@@ -893,6 +893,32 @@ describe('background continuous teach sessions', () => {
     expect(new Set(reply.metrics.map((item) => item.metricId)).size).toBe(2);
   });
 
+  it('treats a selectorless element whose nearby number changed as the same element', async () => {
+    await openTeachSession();
+    const sender = { tab: { id: 99 } } as chrome.runtime.MessageSender;
+    const before = metric('taught-collide', 'GPT');
+    before.valueAnchor = { selectors: [], tagName: 'span', textFingerprint: 'aaaa1111', nearbyLabel: 'Weekly 42% used' };
+    const after = metric('taught-collide', 'GPT');
+    after.valueAnchor = { selectors: [], tagName: 'span', textFingerprint: 'aaaa1111', nearbyLabel: 'Weekly 43% used' };
+    await background.handleMessage({ type: 'SAVE_METRIC', providerId: 'fixture:continuous', metric: before }, sender);
+    const reply = await background.handleMessage({ type: 'SAVE_METRIC', providerId: 'fixture:continuous', metric: after }, sender) as { metrics: TaughtMetric[] };
+    expect(reply.metrics).toHaveLength(1);
+    expect(reply.metrics[0]?.valueAnchor?.nearbyLabel).toBe('Weekly 43% used');
+  });
+
+  it('re-teaching a saved selectorless element after its number changed replaces it', async () => {
+    const saved = metric('taught-collide', 'GPT');
+    saved.valueAnchor = { selectors: [], tagName: 'span', textFingerprint: 'aaaa1111', nearbyLabel: 'Weekly 42% used' };
+    state.providers[0].metrics = [saved];
+    await openTeachSession();
+    const sender = { tab: { id: 99 } } as chrome.runtime.MessageSender;
+    const again = metric('taught-collide', 'GPT');
+    again.valueAnchor = { selectors: [], tagName: 'span', textFingerprint: 'aaaa1111', nearbyLabel: 'Weekly 1,5% used' };
+    await background.handleMessage({ type: 'SAVE_METRIC', providerId: 'fixture:continuous', metric: again }, sender);
+    await background.handleMessage({ type: 'DONE_TEACH', providerId: 'fixture:continuous' }, sender);
+    expect(state.providers[0].metrics).toHaveLength(1);
+  });
+
   it('teaching the same element again in a later session replaces the earlier copy', async () => {
     const earlier = metric('taught-collide', 'GPT');
     earlier.valueAnchor = { selectors: ['li:nth-of-type(1) > span:nth-of-type(2)'] };

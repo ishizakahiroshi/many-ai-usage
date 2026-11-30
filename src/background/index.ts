@@ -741,12 +741,17 @@ export async function startPicker(
 /**
  * What identifies the taught element: its first selector, or — when no selector fit within the
  * stored bounds — the rest of its fingerprint, so two selectorless elements do not look the same.
+ * The nearby label holds the live value, so its numbers are folded the same way the picker folds
+ * them for textFingerprint; otherwise the same element would look new after its value changed.
  */
 function elementKey(metric: TaughtMetric): string {
   const anchor = metric.valueAnchor;
   if (!anchor) return '';
   if (anchor.selectors[0]) return anchor.selectors[0];
-  return `\u0000${JSON.stringify([anchor.tagName ?? null, anchor.role ?? null, anchor.textFingerprint ?? null, anchor.nearbyLabel ?? null])}`;
+  const nearbyLabel = anchor.nearbyLabel == null
+    ? null
+    : anchor.nearbyLabel.replace(/-?\d+(?:[,.]\d+)?\s*%?/g, '#').replace(/\s+/g, ' ').trim();
+  return `\u0000${JSON.stringify([anchor.tagName ?? null, anchor.role ?? null, anchor.textFingerprint ?? null, nearbyLabel])}`;
 }
 
 /** FNV-1a over the exact text (no digit folding), so nth-of-type(1) and nth-of-type(3) differ. */
