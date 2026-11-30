@@ -863,6 +863,36 @@ describe('background continuous teach sessions', () => {
     ]);
   });
 
+  it('keeps the distinct id of an element after the row that took the base id is removed', async () => {
+    await openTeachSession();
+    const sender = { tab: { id: 99 } } as chrome.runtime.MessageSender;
+    const first = metric('taught-collide', 'GPT');
+    first.valueAnchor = { selectors: ['li:nth-of-type(1) > span:nth-of-type(2)'] };
+    const third = metric('taught-collide', 'GPT');
+    third.valueAnchor = { selectors: ['li:nth-of-type(3) > span:nth-of-type(2)'] };
+    const liveRead = { value: 5, used: null, remaining: 5, total: 100, unit: 'percent' as const, evidence: '5%', semanticSignals: ['remaining'] };
+    await background.handleMessage({ type: 'SAVE_METRIC', providerId: 'fixture:continuous', metric: first, liveRead }, sender);
+    await background.handleMessage({ type: 'SAVE_METRIC', providerId: 'fixture:continuous', metric: third, liveRead }, sender);
+    await background.handleMessage({ type: 'REMOVE_METRIC', providerId: 'fixture:continuous', metricId: 'taught-collide' }, sender);
+    // Clicking the third row again must replace its staged entry, not add it a second time.
+    const reply = await background.handleMessage({ type: 'SAVE_METRIC', providerId: 'fixture:continuous', metric: { ...third }, liveRead }, sender) as { metrics: TaughtMetric[] };
+    expect(reply.metrics).toHaveLength(1);
+    expect(reply.metrics[0]?.valueAnchor?.selectors).toEqual(['li:nth-of-type(3) > span:nth-of-type(2)']);
+  });
+
+  it('keeps two selectorless elements with different fingerprints as separate metrics', async () => {
+    await openTeachSession();
+    const sender = { tab: { id: 99 } } as chrome.runtime.MessageSender;
+    const left = metric('taught-collide', 'GPT');
+    left.valueAnchor = { selectors: [], tagName: 'span', textFingerprint: 'aaaa1111' };
+    const right = metric('taught-collide', 'GPT');
+    right.valueAnchor = { selectors: [], tagName: 'span', textFingerprint: 'bbbb2222' };
+    await background.handleMessage({ type: 'SAVE_METRIC', providerId: 'fixture:continuous', metric: left }, sender);
+    const reply = await background.handleMessage({ type: 'SAVE_METRIC', providerId: 'fixture:continuous', metric: right }, sender) as { metrics: TaughtMetric[] };
+    expect(reply.metrics).toHaveLength(2);
+    expect(new Set(reply.metrics.map((item) => item.metricId)).size).toBe(2);
+  });
+
   it('teaching the same element again in a later session replaces the earlier copy', async () => {
     const earlier = metric('taught-collide', 'GPT');
     earlier.valueAnchor = { selectors: ['li:nth-of-type(1) > span:nth-of-type(2)'] };

@@ -738,8 +738,15 @@ export async function startPicker(
     : { started: false, tabId: created.id, reason: 'content_script_unreachable' };
 }
 
-function valueSelector(metric: TaughtMetric): string {
-  return metric.valueAnchor?.selectors[0] ?? '';
+/**
+ * What identifies the taught element: its first selector, or — when no selector fit within the
+ * stored bounds — the rest of its fingerprint, so two selectorless elements do not look the same.
+ */
+function elementKey(metric: TaughtMetric): string {
+  const anchor = metric.valueAnchor;
+  if (!anchor) return '';
+  if (anchor.selectors[0]) return anchor.selectors[0];
+  return `\u0000${JSON.stringify([anchor.tagName ?? null, anchor.role ?? null, anchor.textFingerprint ?? null, anchor.nearbyLabel ?? null])}`;
 }
 
 /** FNV-1a over the exact text (no digit folding), so nth-of-type(1) and nth-of-type(3) differ. */
@@ -757,16 +764,18 @@ function exactFingerprint(value: string): string {
  * a number get the same id and the later one silently replaced the earlier one. When the id is
  * already used for a different element, give this one a distinct id derived from the exact
  * selector. An explicit re-teach (the session was started for this metric id) keeps the id.
+ * Once an element has its distinct id, it keeps it even after the base id becomes free again.
  */
 async function distinctMetricId(metric: TaughtMetric, session: TeachSession, providerId: string): Promise<TaughtMetric> {
   if (session.metricId === metric.metricId) return metric;
   const provider = await getProvider(providerId);
   const known = [...session.metrics, ...(provider?.metrics ?? [])];
-  const selector = valueSelector(metric);
-  const usedElsewhere = known.some((item) => item.metricId === metric.metricId && valueSelector(item) !== selector);
-  if (!usedElsewhere) return metric;
-  const suffix = `-${exactFingerprint(`${metric.label}:${selector}`)}`;
-  return { ...metric, metricId: `${metric.metricId.slice(0, PROVIDER_ID_MAX_LENGTH - suffix.length)}${suffix}` };
+  const key = elementKey(metric);
+  const suffix = `-${exactFingerprint(`${metric.label}:${key}`)}`;
+  const distinct = { ...metric, metricId: `${metric.metricId.slice(0, PROVIDER_ID_MAX_LENGTH - suffix.length)}${suffix}` };
+  if (known.some((item) => item.metricId === distinct.metricId)) return distinct;
+  const usedElsewhere = known.some((item) => item.metricId === metric.metricId && elementKey(item) !== key);
+  return usedElsewhere ? distinct : metric;
 }
 
 async function stagedSession(message: { providerId: string }, sender?: chrome.runtime.MessageSender) {
