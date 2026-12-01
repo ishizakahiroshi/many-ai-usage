@@ -31,7 +31,7 @@ function nestedAccountElement(depth: number): HTMLElement {
   }
   const leaf = document.createElement('span');
   leaf.id = 'deep-account';
-  leaf.textContent = 'user@example.test';
+  leaf.textContent = 'user@example.com';
   parent.append(leaf);
   return leaf;
 }
@@ -42,7 +42,7 @@ describe('account teach picker', () => {
   afterEach(() => stopPicker());
 
   it('explains an unstorable account element and still accepts the next click', async () => {
-    document.body.innerHTML = '<p id="shallow-account">user@example.test</p>';
+    document.body.innerHTML = '<p id="shallow-account">user@example.com</p>';
     nestedAccountElement(40);
     let target: Element | null = document.querySelector('#deep-account');
     mockHitTarget(() => target);
