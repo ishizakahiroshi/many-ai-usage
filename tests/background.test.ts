@@ -25,7 +25,7 @@ function metric(metricId: string, label: string): TaughtMetric {
 
 describe('background continuous teach sessions', () => {
   let state: Record<string, any>;
-  let updated: ((tabId: number, change: chrome.tabs.TabChangeInfo, tab: chrome.tabs.Tab) => void) | undefined;
+  let updated: Parameters<typeof chrome.tabs.onUpdated.addListener>[0] | undefined;
   let background: typeof import('../src/background/index');
   let sendTabMessage: ReturnType<typeof vi.fn>;
   let createTab: ReturnType<typeof vi.fn>;
