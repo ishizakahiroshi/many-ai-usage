@@ -73,7 +73,11 @@ async function resolveTargetProvider(context: ProviderContext, forcedProviderId?
   const candidates = context.candidates?.length ? context.candidates : [context.provider];
   const forced = forcedProviderId ? candidates.find((item) => item.id === forcedProviderId) : undefined;
   if (forcedProviderId && !forced) return { provider: null, reason: 'forced_provider_not_registered_here' };
-  if (candidates.length === 1) return { provider: forced ?? candidates[0]! };
+  // A lone entry with a taught identity still goes through the account check below: the page may
+  // be signed in to another account, and writing there would replace this entry's numbers.
+  if (candidates.length === 1 && !(candidates[0]!.accountAnchor && candidates[0]!.accountKeyHash)) {
+    return { provider: forced ?? candidates[0]! };
+  }
 
   const identified = candidates.filter((item) => item.accountAnchor && item.accountKeyHash);
   if (identified.length === 0) {

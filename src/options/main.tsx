@@ -10,7 +10,7 @@ import {
   requestContainerPermission,
   type ContainerIdentity,
 } from '../shared/containers';
-import type { ProviderConfig, ProviderMode, TaughtMetric } from '../shared/schema';
+import { PROVIDER_DISPLAY_NAME_MAX_LENGTH, type ProviderConfig, type ProviderMode, type TaughtMetric } from '../shared/schema';
 import {
   initI18n,
   listLocales,
@@ -24,14 +24,13 @@ import { fetchStarterPack, isSampleProviderId, parseStarterPackText, STARTER_PAC
 import { obsLog, perfLog, perfNow } from '../shared/perf';
 import { sendMessage } from '../shared/runtime';
 import { originChanged, originPattern, sameOriginAndPath, urlWithoutHash } from '../shared/url';
+import { modeForSave, providerSaved, starterApplyFailed, type StarterApplyResult } from './responses';
 import './styles.css';
 
 type ProviderDraft = Pick<
   ProviderConfig,
   'id' | 'displayName' | 'url' | 'refreshIntervalMinutes' | 'mode' | 'order' | 'createdAt' | 'updatedAt' | 'iconDataUrl' | 'accountLabel' | 'cookieStoreId'
 >;
-
-type StarterApplyResult = { added: string[]; skipped: string[]; replaced: string[] };
 
 function blankDraft(order = 0): ProviderDraft {
   return {
@@ -84,6 +83,9 @@ function OptionsApp() {
   const [selectedId, setSelectedId] = useState<string | 'new' | null>(null);
   const [draft, setDraft] = useState<ProviderDraft>(blankDraft());
   const [dirty, setDirty] = useState(false);
+  // Whether the user picked a mode in the current edit. Teach Done changes the stored mode while
+  // a dirty draft keeps its other fields, so an untouched mode must follow storage.
+  const [modeTouched, setModeTouched] = useState(false);
   const [message, setMessage] = useState('');
   const [draggedId, setDraggedId] = useState<string | null>(null);
   const [samplesDialogOpen, setSamplesDialogOpen] = useState(() => {
@@ -123,9 +125,10 @@ function OptionsApp() {
             setDraft(draftFrom(preferred));
           }
         }
-        if (selectedId && selectedId !== 'new' && !dirty) {
+        if (selectedId && selectedId !== 'new') {
           const selected = next.providers.find((provider) => provider.id === selectedId);
-          if (selected) setDraft(draftFrom(selected));
+          if (selected && !dirty) setDraft(draftFrom(selected));
+          else if (selected && !modeTouched) setDraft((current) => ({ ...current, mode: selected.mode }));
         }
         obsLog('options.reload.done', {
           providers: next.providers.length,
@@ -199,7 +202,7 @@ function OptionsApp() {
       if (debounceTimer != null) clearTimeout(debounceTimer);
       chrome.storage.onChanged.removeListener(onStorageChanged);
     };
-  }, [selectedId, dirty]);
+  }, [selectedId, dirty, modeTouched]);
 
   const selectedProvider = useMemo(() => dashboard?.providers.find((provider) => provider.id === selectedId) ?? null, [dashboard, selectedId]);
   const selectedSnapshot = selectedProvider && dashboard ? dashboard.snapshots[selectedProvider.id] : null;
@@ -227,11 +230,13 @@ function OptionsApp() {
       if (provider) setDraft(draftFrom(provider));
     }
     setDirty(false);
+    setModeTouched(false);
   };
 
   const updateDraft = <K extends keyof ProviderDraft>(key: K, value: ProviderDraft[K]) => {
     setDraft((current) => ({ ...current, [key]: value }));
     setDirty(true);
+    if (key === 'mode') setModeTouched(true);
     setMessage('');
   };
 
@@ -252,7 +257,7 @@ function OptionsApp() {
       displayName: draft.displayName.trim(),
       url: draft.url,
       urlMatch: [`${urlWithoutHash(draft.url)}*`],
-      mode: draft.mode,
+      mode: modeForSave(draft.mode, modeTouched, existing?.mode),
       displayEnabled: true,
       refreshIntervalMinutes: Math.max(3, Math.min(240, Number(draft.refreshIntervalMinutes) || 15)),
       metrics: existing?.metrics ?? [],
@@ -266,10 +271,21 @@ function OptionsApp() {
       updatedAt: now,
       order: existing?.order ?? draft.order,
     };
-    await sendMessage({ type: 'UPSERT_PROVIDER', provider, permissionGranted: granted });
+    let response: unknown;
+    try {
+      response = await sendMessage<{ saved?: boolean; error?: string }>({ type: 'UPSERT_PROVIDER', provider, permissionGranted: granted });
+    } catch {
+      response = null;
+    }
+    if (!providerSaved(response)) {
+      // Keep the draft (and dirty) so the input is not lost; nothing was written.
+      setMessage(t('options.msgSaveFailed'));
+      return;
+    }
     setSelectedId(provider.id);
     setDraft(draftFrom(provider));
     setDirty(false);
+    setModeTouched(false);
     setMessage(granted ? t('options.msgSavedOk') : t('options.msgSavedNoPerm'));
     reload();
   };
@@ -279,6 +295,7 @@ function OptionsApp() {
     await sendMessage({ type: 'DELETE_PROVIDER', providerId: selectedProvider.id });
     setSelectedId(null);
     setDirty(false);
+    setModeTouched(false);
     reload();
   };
 
@@ -361,10 +378,20 @@ function OptionsApp() {
       updatedAt: now,
       order: dashboard.providers.length,
     };
-    await sendMessage({ type: 'UPSERT_PROVIDER', provider: copy, permissionGranted: await permissionFor(copy.url) });
+    let response: unknown;
+    try {
+      response = await sendMessage<{ saved?: boolean; error?: string }>({ type: 'UPSERT_PROVIDER', provider: copy, permissionGranted: await permissionFor(copy.url) });
+    } catch {
+      response = null;
+    }
+    if (!providerSaved(response)) {
+      setMessage(t('options.msgSaveFailed'));
+      return;
+    }
     setSelectedId(copy.id);
     setDraft(draftFrom(copy));
     setDirty(false);
+    setModeTouched(false);
     setMessage(t('options.msgDuplicated'));
     reload();
   };
@@ -443,10 +470,15 @@ function OptionsApp() {
   };
 
   const mergeStarterProviders = async (providers: import('../shared/schema').ProviderConfig[]) => {
+    const fail = (): never => {
+      // The background rejected the pack: say so instead of "already registered".
+      throw new Error(t?.('samples.errorFallback') ?? 'Unable to import the starter pack.');
+    };
     let result = await sendMessage<StarterApplyResult>({
       type: 'APPLY_STARTER_PROVIDERS',
       providers,
     });
+    if (starterApplyFailed(result)) fail();
     if (result.added.length === 0 && result.skipped.length > 0 && result.replaced.length === 0) {
       const shouldReplace = window.confirm(
         t?.('samples.replaceConfirm', { count: result.skipped.length })
@@ -454,6 +486,7 @@ function OptionsApp() {
       );
       if (shouldReplace) {
         result = await sendMessage<StarterApplyResult>({ type: 'APPLY_STARTER_PROVIDERS', providers, replaceExisting: true });
+        if (starterApplyFailed(result)) fail();
       }
     }
     return result;
@@ -648,7 +681,7 @@ function OptionsApp() {
             {selectedProvider && <section class="current-section"><div class="section-heading"><h2>{t('options.currentUsage')}</h2><div class="section-actions"><button onClick={() => void sendMessage({ type: 'REFRESH_PROVIDER', providerId: selectedProvider.id }).then(reload)}>{t('options.refreshNow')}</button><button onClick={() => void sendMessage({ type: 'OPEN_PROVIDER', providerId: selectedProvider.id })}>{t('options.openPage')}</button></div></div>{selectedSnapshot?.metrics.length ? <div class="metric-grid">{selectedSnapshot.metrics.map((metric) => <div class="metric-card" key={metric.id}><span>{metric.window.label}</span><strong>{formatMetric(metric)}</strong><small>{metric.label}</small></div>)}</div> : <div class="no-metrics">{t('options.noMetrics')}</div>}</section>}
             <section class="form-section">
               <div class="section-heading"><h2>{t('options.providerSettings')}</h2><span>{t('options.providerSettingsHint')}</span></div>
-              <label>{t('options.displayName')}<input value={draft.displayName} onInput={(event) => updateDraft('displayName', event.currentTarget.value)} placeholder={t('options.displayNamePlaceholder')} /></label>
+              <label>{t('options.displayName')}<input value={draft.displayName} maxLength={PROVIDER_DISPLAY_NAME_MAX_LENGTH} onInput={(event) => updateDraft('displayName', event.currentTarget.value)} placeholder={t('options.displayNamePlaceholder')} /></label>
               <label>{t('options.usagePageUrl')}<input value={draft.url} onInput={(event) => updateDraft('url', event.currentTarget.value)} placeholder={t('options.usagePageUrlPlaceholder')} /></label>
               <p class="help-text">{t('options.urlHelp')}</p>
               <div class="icon-field">

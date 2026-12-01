@@ -74,6 +74,7 @@ export const PROVIDER_COLLECTION_MAX_LENGTH = 128;
 export const PROVIDER_METRICS_MAX_LENGTH = 128;
 export const SNAPSHOT_METRICS_MAX_LENGTH = 128;
 export const PROVIDER_ID_MAX_LENGTH = 256;
+export const PROVIDER_DISPLAY_NAME_MAX_LENGTH = 200;
 
 export interface ProviderConfig {
   schema: 'many-ai-usage.provider.v1';
@@ -185,7 +186,7 @@ const taughtMetricSchema = v.object({
 export const providerConfigSchema = v.object({
   schema: v.literal('many-ai-usage.provider.v1'),
   id: v.pipe(v.string(), v.minLength(1), v.maxLength(PROVIDER_ID_MAX_LENGTH)),
-  displayName: v.pipe(v.string(), v.minLength(1), v.maxLength(200)),
+  displayName: v.pipe(v.string(), v.minLength(1), v.maxLength(PROVIDER_DISPLAY_NAME_MAX_LENGTH)),
   url: v.pipe(v.string(), v.maxLength(4_096), v.url()),
   urlMatch: v.pipe(v.array(v.pipe(v.string(), v.maxLength(4_096))), v.maxLength(64)),
   mode: v.picklist(providerModes),
