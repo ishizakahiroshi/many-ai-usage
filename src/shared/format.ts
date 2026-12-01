@@ -7,6 +7,10 @@ export function remainingPercent(metric: NormalizedMetric): number | null {
     if (metric.used != null && metric.total != null) return metric.total - metric.used;
   }
   if (metric.remaining != null && metric.total != null && metric.total > 0) return (metric.remaining / metric.total) * 100;
+  // Taught "450 / 500 requests used" stores used + total only.
+  if (metric.used != null && metric.total != null && metric.total > 0) {
+    return Math.max(0, Math.min(100, ((metric.total - metric.used) / metric.total) * 100));
+  }
   return null;
 }
 

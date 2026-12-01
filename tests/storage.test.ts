@@ -161,6 +161,56 @@ describe('provider ordering persistence', () => {
       .toEqual([['sample:two', 'Updated two']]);
   });
 
+  it('refuses to write a provider that would fail validation on the next read', async () => {
+    state.providers = [provider('sample:one', 0)];
+    const before = structuredClone(state.providers);
+    const invalid = {
+      ...provider('sample:one', 0),
+      mode: 'taught' as const,
+      metrics: [{
+        metricId: 'oversized',
+        label: 'Synthetic usage',
+        kind: 'percent' as const,
+        unit: 'percent' as const,
+        valueAnchor: { selectors: ['p'], role: 'r'.repeat(161) },
+        enabled: true,
+      }],
+    };
+    expect(await upsertProvider(invalid)).toBe(false);
+    expect(state.providers).toEqual(before);
+    expect(await getProviders()).toHaveLength(1);
+    expect(await upsertProvider({ ...provider('sample:one', 0), displayName: 'Renamed' })).toBe(true);
+    expect((await getProviders())[0]?.displayName).toBe('Renamed');
+  });
+
+  it('skips starter providers that would fail validation instead of storing them', async () => {
+    state.providers = [];
+    const invalid = { ...provider('sample:bad', 0), displayName: '' };
+    const result = await applyStarterProviders([invalid, provider('sample:good', 1)]);
+    expect(result).toEqual({ added: ['sample:good'], skipped: ['sample:bad'], replaced: [] });
+    expect((await getProviders()).map((item) => item.id)).toEqual(['sample:good']);
+  });
+
+  it('keeps only the first starter entry when a pack repeats the same id', async () => {
+    state.providers = [];
+    const first = { ...provider('sample:dup', 0), displayName: 'First copy' };
+    const second = { ...provider('sample:dup', 1), displayName: 'Second copy' };
+    const result = await applyStarterProviders([first, second, provider('sample:other', 2)]);
+    expect(result).toEqual({ added: ['sample:dup', 'sample:other'], skipped: ['sample:dup'], replaced: [] });
+    expect((await getProviders()).map((item) => [item.id, item.displayName, item.order]))
+      .toEqual([['sample:dup', 'First copy', 0], ['sample:other', 'sample:other', 1]]);
+  });
+
+  it('does not replace the same existing id twice when a pack repeats it with replaceExisting', async () => {
+    state.providers = [provider('sample:dup', 0)];
+    const first = { ...provider('sample:dup', 0), displayName: 'First copy' };
+    const second = { ...provider('sample:dup', 1), displayName: 'Second copy' };
+    const result = await applyStarterProviders([first, second], { replaceExisting: true });
+    expect(result).toEqual({ added: [], skipped: ['sample:dup'], replaced: ['sample:dup'] });
+    expect((await getProviders()).map((item) => [item.id, item.displayName]))
+      .toEqual([['sample:dup', 'First copy']]);
+  });
+
   it('migrates pre-v2 combined snapshots/runtimeStates objects to per-provider keys without losing data', async () => {
     // Simulate an existing install from before the per-provider-key change.
     state.providers = [provider('sample:one', 0)];

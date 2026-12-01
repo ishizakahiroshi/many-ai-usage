@@ -602,6 +602,7 @@ describe('teach-mode pure functions', () => {
     const staged: ProviderConfig['metrics'] = [];
     const sendMessage = vi.fn(async (message: { type: string; metric?: ProviderConfig['metrics'][number] }) => {
       if (message.type === 'SAVE_METRIC' && message.metric) staged.push(message.metric);
+      if (message.type === 'DONE_TEACH') return { saved: true };
       return { metrics: [...staged] };
     });
     (globalThis as { chrome?: unknown }).chrome = { runtime: { sendMessage } };
@@ -822,11 +823,69 @@ describe('teach-mode pure functions', () => {
     expect(pickerShadow()?.querySelector('[data-count]')?.textContent).toBe('Saved: 2');
   });
 
+  it('keeps the picker open with a hint when Done is not saved', async () => {
+    document.body.innerHTML = '<p id="weekly">62% remaining</p>';
+    mockHitTarget(() => document.querySelector('#weekly'));
+    const sendMessage = vi.fn(async (message: { type: string; metric?: ProviderConfig['metrics'][number] }) => {
+      if (message.type === 'SAVE_METRIC' && message.metric) return { saved: true, metrics: [message.metric] };
+      if (message.type === 'DONE_TEACH') return { saved: false };
+      return {};
+    });
+    (globalThis as { chrome?: unknown }).chrome = { runtime: { sendMessage } };
+    startPicker('fixture:done-failed');
+    window.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, composed: true, clientX: 10, clientY: 10, button: 0 }));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    pickerShadow()?.querySelector<HTMLButtonElement>('[data-action="done"]')?.click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(sendMessage).toHaveBeenCalledWith({ type: 'DONE_TEACH', providerId: 'fixture:done-failed' });
+    expect(isPickerActive()).toBe(true);
+    expect(pickerShadow()?.querySelector('[data-hint]')?.textContent).toMatch(/Could not save/);
+  });
+
+  it('sends Done once when it is pressed again while the first Done is still saving', async () => {
+    document.body.innerHTML = '<p id="weekly">62% remaining</p>';
+    mockHitTarget(() => document.querySelector('#weekly'));
+    let finishDone: (value: { saved: boolean }) => void = () => {};
+    const sendMessage = vi.fn(async (message: { type: string; metric?: ProviderConfig['metrics'][number] }) => {
+      if (message.type === 'SAVE_METRIC' && message.metric) return { saved: true, metrics: [message.metric] };
+      if (message.type === 'DONE_TEACH') return new Promise((resolve) => { finishDone = resolve; });
+      return {};
+    });
+    (globalThis as { chrome?: unknown }).chrome = { runtime: { sendMessage } };
+    startPicker('fixture:done-twice');
+    window.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, composed: true, clientX: 10, clientY: 10, button: 0 }));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    pickerShadow()?.querySelector<HTMLButtonElement>('[data-action="done"]')?.click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    pickerShadow()?.querySelector<HTMLButtonElement>('[data-action="done"]')?.click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(sendMessage.mock.calls.filter(([message]) => message.type === 'DONE_TEACH')).toHaveLength(1);
+    finishDone({ saved: true });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(isPickerActive()).toBe(false);
+  });
+
+  it('drops an element the worker refuses and says why', async () => {
+    document.body.innerHTML = '<p id="weekly">62% remaining</p>';
+    mockHitTarget(() => document.querySelector('#weekly'));
+    const sendMessage = vi.fn(async (message: { type: string }) => {
+      if (message.type === 'SAVE_METRIC') return { saved: false, error: 'invalid_metric', metrics: [] };
+      return {};
+    });
+    (globalThis as { chrome?: unknown }).chrome = { runtime: { sendMessage } };
+    startPicker('fixture:invalid-metric');
+    window.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, composed: true, clientX: 10, clientY: 10, button: 0 }));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(pickerShadow()?.querySelector('[data-count]')?.textContent).toBe('Saved: 0');
+    expect(pickerShadow()?.querySelector('[data-hint]')?.textContent).toMatch(/cannot be saved/);
+  });
+
   it('allows Done and Escape while paused', async () => {
     document.body.innerHTML = '<p id="weekly">62% remaining</p>';
     mockHitTarget(() => document.querySelector('#weekly'));
     const sendMessage = vi.fn(async (message: { type: string; metric?: ProviderConfig['metrics'][number] }) => {
       if (message.type === 'SAVE_METRIC' && message.metric) return { saved: true, metrics: [message.metric] };
+      if (message.type === 'DONE_TEACH') return { saved: true };
       return {};
     });
     (globalThis as { chrome?: unknown }).chrome = { runtime: { sendMessage } };

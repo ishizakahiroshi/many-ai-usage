@@ -28,6 +28,8 @@ let activePickerMode: PickerMode = 'metrics';
 let accountSaved = false;
 let savedMetrics: TaughtMetric[] = [];
 let saving = false;
+/** True while a Done press waits for the worker to save the session. */
+let finishing = false;
 /** Suppress the trailing `click` after a successful `pointerdown` select (same gesture). */
 let lastSelectAt = 0;
 let lastSelectX = 0;
@@ -753,6 +755,8 @@ function defaultHintText(): string {
     : 'Rename if needed, then press Done and return.';
 }
 
+const INVALID_ELEMENT_HINT = 'This element cannot be saved. Click the number itself or a nearby value.';
+
 function setStatusHint(message: string | null): void {
   statusHint = message;
   if (!panel) return;
@@ -906,10 +910,27 @@ async function cancelPicker(): Promise<void> {
 }
 
 async function finishPicker(): Promise<void> {
-  if (!activeProviderId || (savedMetrics.length === 0 && !accountSaved)) return;
+  if (!activeProviderId || finishing || (savedMetrics.length === 0 && !accountSaved)) return;
   const providerId = activeProviderId;
-  stopPicker();
-  await chrome.runtime.sendMessage({ type: 'DONE_TEACH', providerId });
+  // The picker stays open while Done is saving; a second press must not save the session again.
+  finishing = true;
+  let response: { saved?: boolean } | undefined;
+  try {
+    response = await chrome.runtime.sendMessage({ type: 'DONE_TEACH', providerId }) as { saved?: boolean } | undefined;
+  } catch {
+    response = undefined;
+  } finally {
+    finishing = false;
+  }
+  // The picker was closed or restarted for another provider while Done was saving.
+  if (activeProviderId !== providerId) return;
+  // Keep the picker open when nothing was saved, so the user sees it and can click the values again.
+  if (response?.saved) {
+    stopPicker();
+    return;
+  }
+  setStatusHint('Could not save. Click the values again, then press Done.');
+  renderPanel();
 }
 
 async function panelClick(event: Event): Promise<void> {
@@ -1131,6 +1152,14 @@ function selectAtPoint(clientX: number, clientY: number): void {
       setStatusHint('Choose a short text that identifies the account, such as the email address.');
       return;
     }
+    // Build the anchor before entering the saving state, so an unstorable element cannot leave the picker deaf.
+    let accountAnchor: ReturnType<typeof createAccountAnchor>;
+    try {
+      accountAnchor = createAccountAnchor(element);
+    } catch {
+      setStatusHint('This account element cannot be saved. Click a nearby account name or email instead.');
+      return;
+    }
     saving = true;
     beginSavingWatch();
     markSelectGesture(clientX, clientY);
@@ -1142,7 +1171,7 @@ function selectAtPoint(clientX: number, clientY: number): void {
     void chrome.runtime.sendMessage({
       type: 'SAVE_ACCOUNT_ANCHOR',
       providerId: activeProviderId,
-      accountAnchor: createAccountAnchor(element),
+      accountAnchor,
       text: accountText(element),
     })
       .then((response: { saved?: boolean }) => {
@@ -1171,8 +1200,8 @@ function selectAtPoint(clientX: number, clientY: number): void {
     markSelectGesture(clientX, clientY);
     obsLog('picker.select.reset', { tag: element.tagName.toLowerCase() });
     void chrome.runtime.sendMessage({ type: 'SAVE_RESET_ANCHOR', providerId: activeProviderId, metricId: initialMetricId, resetAnchor: createAnchorFingerprint(element) })
-      .then((response: { saved?: boolean; metrics?: TaughtMetric[] }) => {
-        statusHint = null;
+      .then((response: { saved?: boolean; error?: string; metrics?: TaughtMetric[] }) => {
+        statusHint = response?.error === 'invalid_metric' ? INVALID_ELEMENT_HINT : null;
         applySavedMetrics(response, savedMetrics);
       })
       .catch(() => { setStatusHint('Could not save reset anchor. Try again.'); renderPanel(); })
@@ -1252,11 +1281,20 @@ function selectAtPoint(clientX: number, clientY: number): void {
         resetAt: resetLive.resetAt,
       },
     })
-      .then((response: { saved?: boolean; metrics?: TaughtMetric[] }) => {
+      .then((response: { saved?: boolean; error?: string; metrics?: TaughtMetric[] }) => {
         obsLog('picker.select.save-reply', {
           saved: Boolean(response?.saved),
           ms: Math.round(perfNow() - saveStartedAt),
         });
+        if (response?.error === 'invalid_metric') {
+          // The worker refused this element; do not keep showing it as staged.
+          setStatusHint(INVALID_ELEMENT_HINT);
+          applySavedMetrics(
+            { saved: true, metrics: Array.isArray(response.metrics) ? response.metrics : fallback.filter((item) => item !== metric) },
+            fallback,
+          );
+          return;
+        }
         applySavedMetrics(response, fallback);
       })
       .catch((error: unknown) => {

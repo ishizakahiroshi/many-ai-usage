@@ -150,35 +150,54 @@ async function applyStarterProvidersUnlocked(
   const now = new Date().toISOString();
   let nextProviders = [...existingProviders];
   let baseOrder = existingProviders.length;
+  // A pack that repeats an id must not store two providers under that id (or replace twice):
+  // the first entry wins and later repeats are reported as skipped.
+  const appliedIds = new Set<string>();
 
   for (const remoteProvider of remote) {
+    if (appliedIds.has(remoteProvider.id)) {
+      skipped.push(remoteProvider.id);
+      continue;
+    }
     const existing = existingById.get(remoteProvider.id);
     if (!existing) {
-      nextProviders.push({ ...remoteProvider, order: baseOrder });
+      // Same write gate as upsertProvider: an entry that fails the schema would be dropped on
+      // the next read and then erased by the next write.
+      const candidate = safeParseProvider({ ...remoteProvider, order: baseOrder });
+      if (!candidate) {
+        skipped.push(remoteProvider.id);
+        continue;
+      }
+      nextProviders.push(candidate);
       baseOrder += 1;
-      added.push(remoteProvider.id);
+      added.push(candidate.id);
+      appliedIds.add(candidate.id);
       continue;
     }
     if (!replaceExisting) {
       skipped.push(remoteProvider.id);
       continue;
     }
-    nextProviders = nextProviders.map((provider) => {
-      if (provider.id !== remoteProvider.id) return provider;
-      return {
-        ...provider,
-        displayName: remoteProvider.displayName,
-        url: remoteProvider.url,
-        urlMatch: remoteProvider.urlMatch,
-        mode: remoteProvider.mode,
-        refreshIntervalMinutes: remoteProvider.refreshIntervalMinutes,
-        metrics: remoteProvider.metrics,
-        // Sample / starter icons hydrate into iconDataUrl; opt-in replace updates them too.
-        ...(remoteProvider.iconDataUrl ? { iconDataUrl: remoteProvider.iconDataUrl } : {}),
-        updatedAt: now,
-      };
+    const current = nextProviders.find((provider) => provider.id === remoteProvider.id) ?? existing;
+    const merged = safeParseProvider({
+      ...current,
+      displayName: remoteProvider.displayName,
+      url: remoteProvider.url,
+      urlMatch: remoteProvider.urlMatch,
+      mode: remoteProvider.mode,
+      refreshIntervalMinutes: remoteProvider.refreshIntervalMinutes,
+      metrics: remoteProvider.metrics,
+      // Sample / starter icons hydrate into iconDataUrl; opt-in replace updates them too.
+      ...(remoteProvider.iconDataUrl ? { iconDataUrl: remoteProvider.iconDataUrl } : {}),
+      updatedAt: now,
     });
+    if (!merged) {
+      skipped.push(remoteProvider.id);
+      continue;
+    }
+    nextProviders = nextProviders.map((provider) => (provider.id === merged.id ? merged : provider));
     replaced.push(remoteProvider.id);
+    appliedIds.add(remoteProvider.id);
   }
 
   if (added.length === 0 && replaced.length === 0) {
@@ -228,13 +247,25 @@ export async function getProvider(id: string): Promise<ProviderConfig | null> {
   return (await getProviders()).find((provider) => provider.id === id) ?? null;
 }
 
-export function upsertProvider(provider: ProviderConfig): Promise<void> {
+/**
+ * Write one provider. Every provider-list read drops entries that fail the schema, and the next
+ * write would then erase them for good, so nothing that fails the schema is ever written.
+ * Resolves false (and writes nothing) when the provider would not validate.
+ */
+export function upsertProvider(provider: ProviderConfig): Promise<boolean> {
   return runProviderMutation(async () => {
     const providers = await getProviders();
-    const next = providers.some((item) => item.id === provider.id)
-      ? providers.map((item) => (item.id === provider.id ? provider : item))
-      : [...providers, { ...provider, order: provider.order ?? providers.length }];
+    const exists = providers.some((item) => item.id === provider.id);
+    const valid = safeParseProvider(exists ? provider : { ...provider, order: provider.order ?? providers.length });
+    if (!valid) {
+      diagLog('storage.providers.rejected', { id: typeof provider?.id === 'string' ? provider.id : null });
+      return false;
+    }
+    const next = exists
+      ? providers.map((item) => (item.id === valid.id ? valid : item))
+      : [...providers, valid];
     await localStorage().set({ [PROVIDERS_KEY]: next });
+    return true;
   });
 }
 

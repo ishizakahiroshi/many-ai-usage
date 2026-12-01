@@ -74,6 +74,7 @@ export const PROVIDER_COLLECTION_MAX_LENGTH = 128;
 export const PROVIDER_METRICS_MAX_LENGTH = 128;
 export const SNAPSHOT_METRICS_MAX_LENGTH = 128;
 export const PROVIDER_ID_MAX_LENGTH = 256;
+export const PROVIDER_DISPLAY_NAME_MAX_LENGTH = 200;
 
 export interface ProviderConfig {
   schema: 'many-ai-usage.provider.v1';
@@ -149,10 +150,15 @@ export interface ProviderRuntimeState {
   consecutiveFailures?: number;
 }
 
+/** Stored anchor bounds. The teach picker trims to these so a page attribute cannot make a provider unreadable. */
+export const ANCHOR_SELECTOR_MAX_LENGTH = 2_048;
+export const ANCHOR_TAG_NAME_MAX_LENGTH = 80;
+export const ANCHOR_ROLE_MAX_LENGTH = 160;
+
 const anchorSchema = v.object({
-  selectors: v.pipe(v.array(v.pipe(v.string(), v.maxLength(2_048))), v.maxLength(32)),
-  tagName: v.optional(v.pipe(v.string(), v.maxLength(80))),
-  role: v.optional(v.pipe(v.string(), v.maxLength(160))),
+  selectors: v.pipe(v.array(v.pipe(v.string(), v.maxLength(ANCHOR_SELECTOR_MAX_LENGTH))), v.maxLength(32)),
+  tagName: v.optional(v.pipe(v.string(), v.maxLength(ANCHOR_TAG_NAME_MAX_LENGTH))),
+  role: v.optional(v.pipe(v.string(), v.maxLength(ANCHOR_ROLE_MAX_LENGTH))),
   textFingerprint: v.optional(v.pipe(v.string(), v.maxLength(512))),
   nearbyLabel: v.optional(v.pipe(v.string(), v.maxLength(512))),
 });
@@ -180,7 +186,7 @@ const taughtMetricSchema = v.object({
 export const providerConfigSchema = v.object({
   schema: v.literal('many-ai-usage.provider.v1'),
   id: v.pipe(v.string(), v.minLength(1), v.maxLength(PROVIDER_ID_MAX_LENGTH)),
-  displayName: v.pipe(v.string(), v.minLength(1), v.maxLength(200)),
+  displayName: v.pipe(v.string(), v.minLength(1), v.maxLength(PROVIDER_DISPLAY_NAME_MAX_LENGTH)),
   url: v.pipe(v.string(), v.maxLength(4_096), v.url()),
   urlMatch: v.pipe(v.array(v.pipe(v.string(), v.maxLength(4_096))), v.maxLength(64)),
   mode: v.picklist(providerModes),
@@ -345,6 +351,17 @@ export const runtimeStateSchema = v.object({
 
 export function safeParseProvider(value: unknown): ProviderConfig | null {
   const result = v.safeParse(providerConfigSchema, value);
+  return result.success ? result.output : null;
+}
+
+/** A metric staged by the teach picker must fit the stored provider schema before it is kept. */
+export function safeParseTaughtMetric(value: unknown): TaughtMetric | null {
+  const result = v.safeParse(taughtMetricSchema, value);
+  return result.success ? result.output : null;
+}
+
+export function safeParseAnchor(value: unknown): AnchorFingerprint | null {
+  const result = v.safeParse(anchorSchema, value);
   return result.success ? result.output : null;
 }
 

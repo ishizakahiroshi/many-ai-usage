@@ -113,6 +113,44 @@ function addCalendarMonths(now: number, amount: number): Date | null {
   return value;
 }
 
+const RELATIVE_AMOUNT = '\\d+(?:\\.\\d+)?';
+const RELATIVE_UNIT_EN = '(?:months?|mos?|minutes?|mins?|m|hours?|hrs?|h|days?|d)';
+const RELATIVE_UNIT_JA = '(?:(?:か|ヶ|箇)?月|分|時間|日)';
+const RELATIVE_EN = new RegExp(`(?:in|within)\\s+((?:${RELATIVE_AMOUNT}\\s*${RELATIVE_UNIT_EN}\\b(?:\\s*,\\s*|\\s+and\\s+|\\s*))+)`, 'i');
+const RELATIVE_JA_AFTER = new RegExp(`((?:${RELATIVE_AMOUNT}\\s*${RELATIVE_UNIT_JA}\\s*)+)後`);
+const RELATIVE_JA_UNTIL = new RegExp(`(?:リセット|更新)\\s*まで\\s*((?:${RELATIVE_AMOUNT}\\s*${RELATIVE_UNIT_JA}\\s*)+)`);
+const RELATIVE_PART_EN = new RegExp(`(${RELATIVE_AMOUNT})\\s*(${RELATIVE_UNIT_EN})\\b`, 'gi');
+const RELATIVE_PART_JA = new RegExp(`(${RELATIVE_AMOUNT})\\s*(${RELATIVE_UNIT_JA})`, 'g');
+
+/** Larger units rank higher: month > day > hour > minute. */
+function relativeUnitRank(unit: string): number {
+  if (/^(?:months?|mos?|(?:か|ヶ|箇)?月)$/.test(unit)) return 4;
+  if (/^(?:d|days?|日)$/.test(unit)) return 3;
+  if (/^(?:h|hrs?|hours?|時間)$/.test(unit)) return 2;
+  return 1;
+}
+
+/**
+ * Every「amount + unit」pair of one contiguous countdown ('4 hr 52 min', '2時間30分後',
+ * 'リセットまで 5 時間 20 分'), so the later units are not dropped. A countdown names each unit
+ * once, largest first, so a following quantity whose unit is not smaller than the previous one
+ * ('in 2 hours 30 days of history') belongs to other text and ends the countdown.
+ */
+function relativeParts(text: string): Array<[number, string]> | null {
+  const english = text.match(RELATIVE_EN);
+  const japanese = english ? null : (text.match(RELATIVE_JA_AFTER) ?? text.match(RELATIVE_JA_UNTIL));
+  const span = english?.[1] ?? japanese?.[1];
+  if (!span) return null;
+  const parts: Array<[number, string]> = [];
+  for (const part of span.matchAll(english ? RELATIVE_PART_EN : RELATIVE_PART_JA)) {
+    const unit = part[2]!.toLowerCase();
+    const previous = parts.at(-1);
+    if (previous && relativeUnitRank(unit) >= relativeUnitRank(previous[1])) break;
+    parts.push([Number(part[1]), unit]);
+  }
+  return parts.length > 0 ? parts : null;
+}
+
 export function parseResetText(text: string, now = Date.now()): string | null {
   if (!hasResetIntent(text)) return null;
   // Grok usage sheet:「2026年7月24日 9:15 にリセット」
@@ -151,21 +189,23 @@ export function parseResetText(text: string, now = Date.now()): string | null {
       : localDate(year, month, day, hour, minute, second, millisecond);
     return plausibleResetIso(value, now);
   }
-  const relative = text.match(/(?:in|within)\s+(\d+(?:\.\d+)?)\s*(months?|mos?|minutes?|mins?|m|hours?|hrs?|h|days?|d)\b/i)
-    ?? text.match(/(\d+(?:\.\d+)?)\s*((?:か|ヶ|箇)?月|分|時間|日)\s*後/i)
-    ?? text.match(/(?:リセット|更新)\s*まで\s*(\d+(?:\.\d+)?)\s*((?:か|ヶ|箇)?月|分|時間|日)/i);
-  if (relative) {
-    const amount = Number(relative[1]);
-    const unit = relative[2].toLowerCase();
-    if (/^(?:months?|mos?|(?:か|ヶ|箇)?月)$/.test(unit)) {
-      return plausibleResetIso(addCalendarMonths(now, amount), now);
+  const parts = relativeParts(text);
+  if (parts) {
+    const isMonth = (unit: string): boolean => /^(?:months?|mos?|(?:か|ヶ|箇)?月)$/.test(unit);
+    if (parts.some(([, unit]) => isMonth(unit))) {
+      // Calendar months do not add cleanly to hours/days; leave mixed forms to the raw label.
+      return parts.length === 1 ? plausibleResetIso(addCalendarMonths(now, parts[0]![0]), now) : null;
     }
-    const multiplier = /^(?:m|mins?|minutes?|分)$/.test(unit)
-      ? 60_000
-      : /^(?:h|hrs?|hours?|時間)$/.test(unit)
-        ? 60 * 60_000
-        : 24 * 60 * 60_000;
-    return plausibleResetIso(new Date(now + amount * multiplier), now);
+    let offset = 0;
+    for (const [amount, unit] of parts) {
+      const multiplier = /^(?:m|mins?|minutes?|分)$/.test(unit)
+        ? 60_000
+        : /^(?:h|hrs?|hours?|時間)$/.test(unit)
+          ? 60 * 60_000
+          : 24 * 60 * 60_000;
+      offset += amount * multiplier;
+    }
+    return plausibleResetIso(new Date(now + offset), now);
   }
   if (/tomorrow|明日|明天/i.test(text)) return plausibleResetIso(new Date(now + 24 * 60 * 60_000), now);
   return null;

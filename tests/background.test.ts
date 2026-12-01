@@ -25,6 +25,8 @@ function metric(metricId: string, label: string): TaughtMetric {
 
 describe('background continuous teach sessions', () => {
   let state: Record<string, any>;
+  /** chrome.storage.session survives a service-worker restart; module globals do not. */
+  let sessionState: Record<string, any>;
   let updated: Parameters<typeof chrome.tabs.onUpdated.addListener>[0] | undefined;
   let background: typeof import('../src/background/index');
   let sendTabMessage: ReturnType<typeof vi.fn>;
@@ -38,6 +40,7 @@ describe('background continuous teach sessions', () => {
   beforeEach(async () => {
     vi.resetModules();
     state = { providers: [provider()], schemaVersion: 2 };
+    sessionState = {};
     sendTabMessage = vi.fn(async () => ({ ok: true }));
     createTab = vi.fn(async () => ({ id: 99, url: 'https://example.test/usage' }));
     getTab = vi.fn(async (tabId: number) => ({ id: tabId, url: 'https://example.test/usage', status: 'loading' }));
@@ -53,6 +56,18 @@ describe('background continuous teach sessions', () => {
           set: async (values: Record<string, unknown>) => Object.assign(state, values),
           remove: async (keys: string | string[]) => {
             for (const key of Array.isArray(keys) ? keys : [keys]) delete state[key];
+          },
+        },
+        session: {
+          get: async (keys: string | string[]) => {
+            const names = Array.isArray(keys) ? keys : [keys];
+            return Object.fromEntries(names.filter((key) => key in sessionState).map((key) => [key, structuredClone(sessionState[key])]));
+          },
+          set: async (values: Record<string, unknown>) => {
+            for (const [key, value] of Object.entries(values)) sessionState[key] = structuredClone(value);
+          },
+          remove: async (keys: string | string[]) => {
+            for (const key of Array.isArray(keys) ? keys : [keys]) delete sessionState[key];
           },
         },
       },
@@ -149,6 +164,28 @@ describe('background continuous teach sessions', () => {
     expect(state.providers[0].metrics.map((item: TaughtMetric) => item.label)).toEqual(['Remaining credits']);
     expect(state['snapshot:fixture:continuous']?.metrics?.[0]?.remaining).toBe(18);
     expect(removeTab).toHaveBeenCalledWith(99);
+  });
+
+  it('keeps the staged teach session across a service-worker restart', async () => {
+    await openTeachSession();
+    const sender = { tab: { id: 99 } } as chrome.runtime.MessageSender;
+    await background.handleMessage({
+      type: 'SAVE_METRIC',
+      providerId: 'fixture:continuous',
+      metric: metric('weekly', 'Weekly quota'),
+      liveRead: { value: 62, used: null, remaining: 62, total: 100, unit: 'percent', evidence: '62%', semanticSignals: ['remaining'] },
+    }, sender);
+    // The worker is stopped while idle: module globals are gone, storage.session is not.
+    vi.resetModules();
+    background = await import('../src/background/index');
+    removeTab.mockClear();
+    expect(await background.handleMessage({ type: 'DONE_TEACH', providerId: 'fixture:continuous' }, sender))
+      .toEqual({ saved: true });
+    expect(state.providers[0].metrics.map((item: TaughtMetric) => item.metricId)).toEqual(['weekly']);
+    expect(state['snapshot:fixture:continuous']?.metrics?.[0]?.remaining).toBe(62);
+    // closeTabOnExit survives too, so the dedicated teach tab is still closed.
+    expect(removeTab).toHaveBeenCalledWith(99);
+    expect(Object.keys(sessionState)).toHaveLength(0);
   });
 
   it('discards every staged metric on Cancel', async () => {
@@ -470,6 +507,60 @@ describe('background continuous teach sessions', () => {
     })).toEqual({ ok: false, error: 'invalid_capture_result' });
   });
 
+  it('rejects staged metrics and reset anchors that exceed the stored schema bounds', async () => {
+    state.providers[0].metrics = [metric('weekly', 'Weekly quota')];
+    await openTeachSession();
+    const sender = { tab: { id: 99 } } as chrome.runtime.MessageSender;
+    const oversized = metric('taught-long', 'Long selector');
+    oversized.valueAnchor = { selectors: [`p#${'x'.repeat(2_100)}`], role: 'r'.repeat(161) };
+    expect(await background.handleMessage({
+      type: 'SAVE_METRIC',
+      providerId: 'fixture:continuous',
+      metric: oversized,
+      liveRead: { value: 10, used: null, remaining: 10, total: 100, unit: 'percent', evidence: '10%', semanticSignals: ['remaining'] },
+    }, sender)).toMatchObject({ saved: false, error: 'invalid_metric' });
+    expect(await background.handleMessage({ type: 'DONE_TEACH', providerId: 'fixture:continuous' }, sender))
+      .toEqual({ saved: false });
+    // The provider stays readable with its earlier metric.
+    const dashboard = await background.handleMessage({ type: 'GET_DASHBOARD' }) as { providers: ProviderConfig[] };
+    expect(dashboard.providers).toHaveLength(1);
+    expect(dashboard.providers[0]?.metrics.map((item) => item.metricId)).toEqual(['weekly']);
+  });
+
+  it('rejects an oversized reset anchor before it reaches storage', async () => {
+    state.providers[0].metrics = [metric('weekly', 'Weekly quota')];
+    (chrome.tabs.query as any) = vi.fn(async () => []);
+    await background.startPicker('fixture:continuous', 'weekly', undefined, 'reset');
+    updated?.(99, { status: 'complete' }, { id: 99, url: 'https://example.test/usage' } as chrome.tabs.Tab);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const sender = { tab: { id: 99 } } as chrome.runtime.MessageSender;
+    expect(await background.handleMessage({
+      type: 'SAVE_RESET_ANCHOR',
+      providerId: 'fixture:continuous',
+      metricId: 'weekly',
+      resetAnchor: { selectors: ['#reset'], tagName: `x-${'w'.repeat(100)}` },
+    }, sender)).toMatchObject({ saved: false });
+    const dashboard = await background.handleMessage({ type: 'GET_DASHBOARD' }) as { providers: ProviderConfig[] };
+    expect(dashboard.providers).toHaveLength(1);
+  });
+
+  it('reports Done as not saved when the merged provider would no longer validate', async () => {
+    state.providers[0].metrics = Array.from({ length: 128 }, (_, index) => metric(`m-${index}`, `Metric ${index}`));
+    await openTeachSession();
+    const sender = { tab: { id: 99 } } as chrome.runtime.MessageSender;
+    await background.handleMessage({
+      type: 'SAVE_METRIC',
+      providerId: 'fixture:continuous',
+      metric: metric('one-too-many', 'One too many'),
+      liveRead: { value: 10, used: null, remaining: 10, total: 100, unit: 'percent', evidence: '10%', semanticSignals: ['remaining'] },
+    }, sender);
+    expect(await background.handleMessage({ type: 'DONE_TEACH', providerId: 'fixture:continuous' }, sender))
+      .toEqual({ saved: false });
+    const dashboard = await background.handleMessage({ type: 'GET_DASHBOARD' }) as { providers: ProviderConfig[] };
+    expect(dashboard.providers).toHaveLength(1);
+    expect(dashboard.providers[0]?.metrics).toHaveLength(128);
+  });
+
   it('opens options by re-navigating an existing tab (zombie after extension reload)', async () => {
     const create = createTab;
     create.mockClear();
@@ -544,6 +635,47 @@ describe('background continuous teach sessions', () => {
     expect(sendTabMessage).not.toHaveBeenCalledWith(99, expect.objectContaining({ type: 'START_PICKER' }));
   });
 
+  it('drops a teach session whose picker is gone after a reload, so the tab captures again', async () => {
+    const executeScript = vi.fn(async () => []);
+    (chrome as any).scripting.executeScript = executeScript;
+    await openTeachSession();
+    const sender = { tab: { id: 99 } } as chrome.runtime.MessageSender;
+    await background.handleMessage({ type: 'SAVE_METRIC', providerId: 'fixture:continuous', metric: metric('weekly', 'Weekly quota') }, sender);
+    // The worker was stopped while idle, then the user reloaded the teach tab without Done or
+    // Cancel: the page has no content script until it is injected again, and no picker after it.
+    vi.resetModules();
+    background = await import('../src/background/index');
+    await Promise.resolve();
+    executeScript.mockClear();
+    sendTabMessage.mockImplementation(async (_tabId: number, message: { type: string }) => {
+      if (message.type === 'PING') {
+        if (executeScript.mock.calls.length === 0) throw new Error('Receiving end does not exist');
+        return { ok: true, pickerActive: false };
+      }
+      return { ok: true };
+    });
+    updated?.(99, { status: 'complete' }, { id: 99, url: 'https://example.test/usage' } as chrome.tabs.Tab);
+    await vi.waitFor(() => expect(executeScript).toHaveBeenCalled());
+    expect(Object.keys(sessionState)).toHaveLength(0);
+    expect(await background.handleMessage({ type: 'DONE_TEACH', providerId: 'fixture:continuous' }, sender))
+      .toEqual({ saved: false });
+  });
+
+  it('keeps a teach session while its picker is still open on the page', async () => {
+    const executeScript = vi.fn(async () => []);
+    (chrome as any).scripting.executeScript = executeScript;
+    await openTeachSession();
+    executeScript.mockClear();
+    sendTabMessage.mockImplementation(async (_tabId: number, message: { type: string }) => {
+      if (message.type === 'PING') return { ok: true, pickerActive: true };
+      return { ok: true };
+    });
+    updated?.(99, { status: 'complete' }, { id: 99, url: 'https://example.test/usage' } as chrome.tabs.Tab);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(executeScript).not.toHaveBeenCalled();
+    expect(Object.keys(sessionState)).toHaveLength(1);
+  });
+
   it('re-teaches only the reset anchor and supports direct rename from options', async () => {
     state.providers[0].metrics = [metric('weekly', 'Weekly quota')];
     const renamed = await background.handleMessage({ type: 'RENAME_METRIC', providerId: 'fixture:continuous', metricId: 'weekly', label: 'Weekly remaining' }) as { renamed: boolean };
@@ -599,7 +731,11 @@ describe('background continuous teach sessions', () => {
     const original = metric('taught-rolling', 'ローリング利用量');
     original.valueAnchor = { selectors: ['#old'], tagName: 'span' };
     state.providers[0].metrics = [original];
-    await openTeachSession();
+    // Re-teach starts the picker for that metric id (options / popup "Re-teach").
+    (chrome.tabs.query as any) = vi.fn(async () => []);
+    await background.startPicker('fixture:continuous', 'taught-rolling');
+    updated?.(99, { status: 'complete' }, { id: 99, url: 'https://example.test/usage' } as chrome.tabs.Tab);
+    await new Promise((resolve) => setTimeout(resolve, 0));
     const sender = { tab: { id: 99 } } as chrome.runtime.MessageSender;
     const reteach = metric('taught-rolling', 'ローリング利用量');
     reteach.valueAnchor = { selectors: ['#new'], tagName: 'span' };
@@ -614,6 +750,189 @@ describe('background continuous teach sessions', () => {
     expect(saved).toHaveLength(1);
     expect(saved[0]?.metricId).toBe('taught-rolling');
     expect(saved[0]?.valueAnchor?.selectors).toEqual(['#new']);
+  });
+
+  function storedSnapshot(values: Record<string, number>) {
+    return {
+      providerId: 'fixture:continuous',
+      displayName: 'Synthetic AI',
+      capturedAt: '2026-07-16T00:00:00.000Z',
+      source: 'user_taught',
+      status: 'ok',
+      metrics: Object.entries(values).map(([id, remaining]) => ({
+        id,
+        label: id,
+        kind: 'percent',
+        unit: 'percent',
+        window: { id, label: id },
+        used: null,
+        remaining,
+        total: 100,
+        resetAt: null,
+        resetLabel: null,
+        confidence: 'taught',
+        evidence: { value: `${remaining}%`, label: id, reset: null, semanticSignals: ['remaining'] },
+      })),
+      warningReason: null,
+      lastFailureReason: null,
+    };
+  }
+
+  function okRuntimeState() {
+    return {
+      providerId: 'fixture:continuous',
+      lastAttemptAt: null,
+      lastSuccessAt: null,
+      lastFailureAt: null,
+      status: 'ok',
+      stale: false,
+      confidence: 'taught',
+      evidenceSummary: [],
+      retryAfter: null,
+      pageBinding: 'bound',
+      errorLabel: null,
+      consecutiveFailures: 0,
+    };
+  }
+
+  it('keeps earlier metric values on the dashboard when Done adds one more metric', async () => {
+    state.providers[0] = { ...provider(), mode: 'taught', metrics: [metric('a', 'A'), metric('b', 'B')] };
+    state['snapshot:fixture:continuous'] = storedSnapshot({ a: 40, b: 50 });
+    state['runtimeState:fixture:continuous'] = okRuntimeState();
+    await openTeachSession();
+    const sender = { tab: { id: 99 } } as chrome.runtime.MessageSender;
+    await background.handleMessage({
+      type: 'SAVE_METRIC',
+      providerId: 'fixture:continuous',
+      metric: metric('c', 'C'),
+      liveRead: { value: 60, used: null, remaining: 60, total: 100, unit: 'percent', evidence: '60%', semanticSignals: ['remaining'] },
+    }, sender);
+    await background.handleMessage({
+      type: 'SAVE_METRIC',
+      providerId: 'fixture:continuous',
+      metric: metric('a', 'A'),
+      liveRead: { value: 45, used: null, remaining: 45, total: 100, unit: 'percent', evidence: '45%', semanticSignals: ['remaining'] },
+    }, sender);
+    await background.handleMessage({ type: 'DONE_TEACH', providerId: 'fixture:continuous' }, sender);
+    const values = Object.fromEntries((state['snapshot:fixture:continuous'].metrics as Array<{ id: string; remaining: number }>)
+      .map((item) => [item.id, item.remaining]));
+    expect(values).toEqual({ a: 45, b: 50, c: 60 });
+  });
+
+  it('keeps the dashboard values when Done re-teaches only a reset anchor', async () => {
+    state.providers[0] = { ...provider(), mode: 'taught', metrics: [metric('weekly', 'Weekly quota')] };
+    state['snapshot:fixture:continuous'] = storedSnapshot({ weekly: 62 });
+    state['runtimeState:fixture:continuous'] = okRuntimeState();
+    (chrome.tabs.query as any) = vi.fn(async () => []);
+    await background.startPicker('fixture:continuous', 'weekly', undefined, 'reset');
+    updated?.(99, { status: 'complete' }, { id: 99, url: 'https://example.test/usage' } as chrome.tabs.Tab);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const sender = { tab: { id: 99 } } as chrome.runtime.MessageSender;
+    await background.handleMessage({ type: 'SAVE_RESET_ANCHOR', providerId: 'fixture:continuous', metricId: 'weekly', resetAnchor: { selectors: ['#reset'] } }, sender);
+    await background.handleMessage({ type: 'DONE_TEACH', providerId: 'fixture:continuous' }, sender);
+    expect(state['runtimeState:fixture:continuous'].status).not.toBe('never_seen');
+    expect(state['snapshot:fixture:continuous'].metrics[0].remaining).toBe(62);
+  });
+
+  it('keeps sibling values whose generated metricId collides as separate metrics', async () => {
+    // Two rows whose labels and selectors differ only by digits hash to the same generated id.
+    const earlier = metric('taught-collide', 'GPT');
+    earlier.valueAnchor = { selectors: ['li:nth-of-type(1) > span:nth-of-type(2)'] };
+    state.providers[0].metrics = [earlier];
+    await openTeachSession();
+    const sender = { tab: { id: 99 } } as chrome.runtime.MessageSender;
+    const sibling = metric('taught-collide', 'GPT');
+    sibling.valueAnchor = { selectors: ['li:nth-of-type(3) > span:nth-of-type(2)'] };
+    const third = metric('taught-collide', 'GPT');
+    third.valueAnchor = { selectors: ['li:nth-of-type(5) > span:nth-of-type(2)'] };
+    const liveRead = { value: 5, used: null, remaining: 5, total: 100, unit: 'percent' as const, evidence: '5%', semanticSignals: ['remaining'] };
+    await background.handleMessage({ type: 'SAVE_METRIC', providerId: 'fixture:continuous', metric: sibling, liveRead }, sender);
+    const reply = await background.handleMessage({ type: 'SAVE_METRIC', providerId: 'fixture:continuous', metric: third, liveRead }, sender) as { metrics: TaughtMetric[] };
+    expect(reply.metrics).toHaveLength(2);
+    // Clicking the same element again replaces its staged entry instead of adding a third.
+    await background.handleMessage({ type: 'SAVE_METRIC', providerId: 'fixture:continuous', metric: { ...sibling }, liveRead }, sender);
+    await background.handleMessage({ type: 'DONE_TEACH', providerId: 'fixture:continuous' }, sender);
+    const saved = state.providers[0].metrics as TaughtMetric[];
+    expect(saved).toHaveLength(3);
+    expect(new Set(saved.map((item) => item.metricId)).size).toBe(3);
+    expect(saved.find((item) => item.metricId === 'taught-collide')?.valueAnchor?.selectors).toEqual(['li:nth-of-type(1) > span:nth-of-type(2)']);
+    expect(saved.map((item) => item.valueAnchor?.selectors[0]).sort()).toEqual([
+      'li:nth-of-type(1) > span:nth-of-type(2)',
+      'li:nth-of-type(3) > span:nth-of-type(2)',
+      'li:nth-of-type(5) > span:nth-of-type(2)',
+    ]);
+  });
+
+  it('keeps the distinct id of an element after the row that took the base id is removed', async () => {
+    await openTeachSession();
+    const sender = { tab: { id: 99 } } as chrome.runtime.MessageSender;
+    const first = metric('taught-collide', 'GPT');
+    first.valueAnchor = { selectors: ['li:nth-of-type(1) > span:nth-of-type(2)'] };
+    const third = metric('taught-collide', 'GPT');
+    third.valueAnchor = { selectors: ['li:nth-of-type(3) > span:nth-of-type(2)'] };
+    const liveRead = { value: 5, used: null, remaining: 5, total: 100, unit: 'percent' as const, evidence: '5%', semanticSignals: ['remaining'] };
+    await background.handleMessage({ type: 'SAVE_METRIC', providerId: 'fixture:continuous', metric: first, liveRead }, sender);
+    await background.handleMessage({ type: 'SAVE_METRIC', providerId: 'fixture:continuous', metric: third, liveRead }, sender);
+    await background.handleMessage({ type: 'REMOVE_METRIC', providerId: 'fixture:continuous', metricId: 'taught-collide' }, sender);
+    // Clicking the third row again must replace its staged entry, not add it a second time.
+    const reply = await background.handleMessage({ type: 'SAVE_METRIC', providerId: 'fixture:continuous', metric: { ...third }, liveRead }, sender) as { metrics: TaughtMetric[] };
+    expect(reply.metrics).toHaveLength(1);
+    expect(reply.metrics[0]?.valueAnchor?.selectors).toEqual(['li:nth-of-type(3) > span:nth-of-type(2)']);
+  });
+
+  it('keeps two selectorless elements with different fingerprints as separate metrics', async () => {
+    await openTeachSession();
+    const sender = { tab: { id: 99 } } as chrome.runtime.MessageSender;
+    const left = metric('taught-collide', 'GPT');
+    left.valueAnchor = { selectors: [], tagName: 'span', textFingerprint: 'aaaa1111' };
+    const right = metric('taught-collide', 'GPT');
+    right.valueAnchor = { selectors: [], tagName: 'span', textFingerprint: 'bbbb2222' };
+    await background.handleMessage({ type: 'SAVE_METRIC', providerId: 'fixture:continuous', metric: left }, sender);
+    const reply = await background.handleMessage({ type: 'SAVE_METRIC', providerId: 'fixture:continuous', metric: right }, sender) as { metrics: TaughtMetric[] };
+    expect(reply.metrics).toHaveLength(2);
+    expect(new Set(reply.metrics.map((item) => item.metricId)).size).toBe(2);
+  });
+
+  it('treats a selectorless element whose nearby number changed as the same element', async () => {
+    await openTeachSession();
+    const sender = { tab: { id: 99 } } as chrome.runtime.MessageSender;
+    const before = metric('taught-collide', 'GPT');
+    before.valueAnchor = { selectors: [], tagName: 'span', textFingerprint: 'aaaa1111', nearbyLabel: 'Weekly 42% used' };
+    const after = metric('taught-collide', 'GPT');
+    after.valueAnchor = { selectors: [], tagName: 'span', textFingerprint: 'aaaa1111', nearbyLabel: 'Weekly 43% used' };
+    await background.handleMessage({ type: 'SAVE_METRIC', providerId: 'fixture:continuous', metric: before }, sender);
+    const reply = await background.handleMessage({ type: 'SAVE_METRIC', providerId: 'fixture:continuous', metric: after }, sender) as { metrics: TaughtMetric[] };
+    expect(reply.metrics).toHaveLength(1);
+    expect(reply.metrics[0]?.valueAnchor?.nearbyLabel).toBe('Weekly 43% used');
+  });
+
+  it('re-teaching a saved selectorless element after its number changed replaces it', async () => {
+    const saved = metric('taught-collide', 'GPT');
+    saved.valueAnchor = { selectors: [], tagName: 'span', textFingerprint: 'aaaa1111', nearbyLabel: 'Weekly 42% used' };
+    state.providers[0].metrics = [saved];
+    await openTeachSession();
+    const sender = { tab: { id: 99 } } as chrome.runtime.MessageSender;
+    const again = metric('taught-collide', 'GPT');
+    again.valueAnchor = { selectors: [], tagName: 'span', textFingerprint: 'aaaa1111', nearbyLabel: 'Weekly 1,5% used' };
+    await background.handleMessage({ type: 'SAVE_METRIC', providerId: 'fixture:continuous', metric: again }, sender);
+    await background.handleMessage({ type: 'DONE_TEACH', providerId: 'fixture:continuous' }, sender);
+    expect(state.providers[0].metrics).toHaveLength(1);
+  });
+
+  it('teaching the same element again in a later session replaces the earlier copy', async () => {
+    const earlier = metric('taught-collide', 'GPT');
+    earlier.valueAnchor = { selectors: ['li:nth-of-type(1) > span:nth-of-type(2)'] };
+    state.providers[0].metrics = [earlier];
+    const sibling = metric('taught-collide', 'GPT');
+    sibling.valueAnchor = { selectors: ['li:nth-of-type(3) > span:nth-of-type(2)'] };
+    const liveRead = { value: 5, used: null, remaining: 5, total: 100, unit: 'percent' as const, evidence: '5%', semanticSignals: ['remaining'] };
+    for (let round = 0; round < 2; round += 1) {
+      await openTeachSession();
+      const sender = { tab: { id: 99 } } as chrome.runtime.MessageSender;
+      await background.handleMessage({ type: 'SAVE_METRIC', providerId: 'fixture:continuous', metric: { ...sibling }, liveRead }, sender);
+      await background.handleMessage({ type: 'DONE_TEACH', providerId: 'fixture:continuous' }, sender);
+    }
+    expect(state.providers[0].metrics).toHaveLength(2);
   });
 
   describe('multi-account providers on one usage URL', () => {

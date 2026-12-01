@@ -157,6 +157,7 @@
   "options.msgRequestingAccess": "Requesting access to this host…",
   "options.msgSavedOk": "Saved. Open the usage page to capture its local snapshot.",
   "options.msgSavedNoPerm": "Saved, but host access is still required.",
+  "options.msgSaveFailed": "Not saved. Check the name and URL length, then try again. Your edits are still here.",
   "options.msgAccessGranted": "Host access granted.",
   "options.msgAccessDenied": "Host access was denied.",
   "options.msgTeachNeedAccess": "Host access is required before teaching this page.",

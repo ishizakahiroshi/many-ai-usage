@@ -157,6 +157,7 @@
   "options.msgRequestingAccess": "このホストへのアクセスを要求しています…",
   "options.msgSavedOk": "保存しました。usage ページを開いてローカル取得を始めてください。",
   "options.msgSavedNoPerm": "保存しましたが、ホストアクセスはまだ必要です。",
+  "options.msgSaveFailed": "保存できませんでした。表示名と URL の長さを確かめて、もう一度保存してください。入力した内容はそのまま残っています。",
   "options.msgAccessGranted": "ホストアクセスを許可しました。",
   "options.msgAccessDenied": "ホストアクセスが拒否されました。",
   "options.msgTeachNeedAccess": "teach の前にホストアクセスが必要です。",
