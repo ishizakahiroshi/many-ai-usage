@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "generated": {
-    "commit": "01fb1417bd26fbb5aa27c7c036be742c7bacc5ae",
+    "commit": "6973f9d1ba0d6d3bb11b82e3043c0411e9b765f1",
     "dirty": true,
     "tool": "omitnix 0.1.4",
     "partial": false,
@@ -2816,6 +2816,7 @@
   "table_gaps": {
     "files": [],
     "unresolved_count": 0,
-    "note": ""
+    "unknown_count": 1,
+    "note": "1 file that may read or write tables could not be read at all, so the table list may be incomplete: a table mentioned only there is missing from it entirely, and a table that is listed may be touched in more places than it names."
   }
 }

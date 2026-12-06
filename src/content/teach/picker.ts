@@ -786,6 +786,11 @@ function applyPickerCursor(teaching: boolean): void {
 /** Attach page capture listeners (mousemove + select). Idempotent. */
 function attachPageCapture(): void {
   if (captureListenersAttached) return;
+  // The first hover of a new or resumed capture must be hit-tested even if
+  // the pointer stayed at the previous capture's final coordinates.
+  lastMoveAt = Number.NEGATIVE_INFINITY;
+  lastMoveX = Number.NaN;
+  lastMoveY = Number.NaN;
   window.addEventListener('mousemove', onMove, true);
   window.addEventListener('pointerdown', onPointerDown, true);
   window.addEventListener('pointerup', onPointerUp, true);

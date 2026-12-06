@@ -771,6 +771,9 @@ describe('teach-mode pure functions', () => {
       return { saved: true, metrics: [...staged] };
     });
     (globalThis as { chrome?: unknown }).chrome = { runtime: { sendMessage } };
+    // Reopening the picker under the same resting pointer starts a new capture.
+    startPicker('fixture:previous');
+    window.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, composed: true, clientX: 40, clientY: 50 }));
     startPicker('fixture:hover-cache');
     window.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, composed: true, clientX: 40, clientY: 50 }));
     // Simulate click miss under the host after hover.
