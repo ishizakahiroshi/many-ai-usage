@@ -805,11 +805,27 @@ function isOptionsTabUrl(url: string | undefined): boolean {
 
 async function findOptionsTabs(): Promise<chrome.tabs.Tab[]> {
   const tabs = await chrome.tabs.query({});
-  return tabs.filter((tab) => {
-    // Discarded / mid-load tabs often expose pendingUrl instead of url.
-    const candidate = tab.url ?? (tab as chrome.tabs.Tab & { pendingUrl?: string }).pendingUrl;
-    return isOptionsTabUrl(candidate);
-  });
+  return tabs
+    .filter((tab) => {
+      // Discarded / mid-load tabs often expose pendingUrl instead of url.
+      const candidate = tab.url ?? (tab as chrome.tabs.Tab & { pendingUrl?: string }).pendingUrl;
+      return isOptionsTabUrl(candidate);
+    })
+    .sort((a, b) => (a.id ?? Number.MAX_SAFE_INTEGER) - (b.id ?? Number.MAX_SAFE_INTEGER));
+}
+
+async function closeDuplicateOptionsTabs(keeper: chrome.tabs.Tab, allOptions: chrome.tabs.Tab[], url: string): Promise<void> {
+  if (keeper.id == null || allOptions.length <= 1) return;
+  try {
+    await chrome.tabs.update(keeper.id, { url, active: true, autoDiscardable: false });
+    if (keeper.windowId != null) await chrome.windows.update(keeper.windowId, { focused: true });
+  } catch { /* best-effort focus on keeper */ }
+  for (const dup of allOptions) {
+    if (dup.id == null || dup.id === keeper.id) continue;
+    try {
+      await chrome.tabs.remove(dup.id);
+    } catch { /* already closed */ }
+  }
 }
 
 /**
@@ -840,6 +856,7 @@ export async function openOptionsPageReliable(providerId?: string): Promise<{ op
       // Force a live navigation every time (not only when discarded).
       await chrome.tabs.update(existing.id, { url, active: true, autoDiscardable: false });
       if (existing.windowId != null) await chrome.windows.update(existing.windowId, { focused: true });
+      if (allOptions.length > 1) await closeDuplicateOptionsTabs(existing, allOptions, url);
       const payload = { path: 'update-existing', findMs: Math.round(findMs), tabId: existing.id, optionsTabCount: allOptions.length };
       obsLog('bg.openOptions.done', { ...payload, ms: Math.round(perfNow() - startedAt) });
       perfLog('bg.openOptions', startedAt, payload, 20);
@@ -854,10 +871,16 @@ export async function openOptionsPageReliable(providerId?: string): Promise<{ op
   }
   try {
     const created = await chrome.tabs.create({ url, active: true });
-    const payload = { path: 'create', findMs: Math.round(findMs), tabId: created.id, optionsTabCount: allOptions.length };
+    const afterCreate = await findOptionsTabs();
+    let finalTabId = created.id;
+    if (afterCreate.length > 1 && afterCreate[0]?.id != null) {
+      await closeDuplicateOptionsTabs(afterCreate[0], afterCreate, url);
+      finalTabId = afterCreate[0].id;
+    }
+    const payload = { path: 'create', findMs: Math.round(findMs), tabId: finalTabId, optionsTabCount: allOptions.length };
     obsLog('bg.openOptions.done', { ...payload, ms: Math.round(perfNow() - startedAt) });
     perfLog('bg.openOptions', startedAt, payload, 20);
-    return { opened: created.id != null, tabId: created.id };
+    return { opened: finalTabId != null, tabId: finalTabId };
   } catch {
     // Last resort for hosts that only allow the options API.
     try {

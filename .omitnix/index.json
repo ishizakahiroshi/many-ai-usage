@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "generated": {
-    "commit": "6973f9d1ba0d6d3bb11b82e3043c0411e9b765f1",
+    "commit": "0a05191e3d50157fd2c53cd89f95006ec9413ee2",
     "dirty": true,
     "tool": "omitnix 0.1.4",
     "partial": false,
@@ -138,8 +138,8 @@
     "discovery_note": ""
   },
   "coverage": {
-    "discovered": 132,
-    "analyzed": 72,
+    "discovered": 134,
+    "analyzed": 74,
     "unresolved": 2,
     "unknown": 1,
     "unclaimed": 57,
@@ -1698,6 +1698,36 @@
       "unresolved": []
     },
     {
+      "path": "src/popup/open-options.ts",
+      "adapter": "tsjs",
+      "status": "analyzed",
+      "fields": {
+        "summary": {
+          "state": "none_observed",
+          "value": null
+        },
+        "authentication": {
+          "state": "not_configured"
+        },
+        "authorization": {
+          "state": "not_configured"
+        },
+        "reads": {
+          "state": "none_observed",
+          "value": []
+        },
+        "writes": {
+          "state": "none_observed",
+          "value": []
+        },
+        "screen_to_api": {
+          "state": "none_observed",
+          "value": []
+        }
+      },
+      "unresolved": []
+    },
+    {
       "path": "src/popup/styles.css",
       "adapter": "css",
       "status": "analyzed",
@@ -2415,6 +2445,36 @@
     },
     {
       "path": "tests/i18n.test.ts",
+      "adapter": "tsjs",
+      "status": "analyzed",
+      "fields": {
+        "summary": {
+          "state": "none_observed",
+          "value": null
+        },
+        "authentication": {
+          "state": "not_configured"
+        },
+        "authorization": {
+          "state": "not_configured"
+        },
+        "reads": {
+          "state": "none_observed",
+          "value": []
+        },
+        "writes": {
+          "state": "none_observed",
+          "value": []
+        },
+        "screen_to_api": {
+          "state": "none_observed",
+          "value": []
+        }
+      },
+      "unresolved": []
+    },
+    {
+      "path": "tests/open-options.test.ts",
       "adapter": "tsjs",
       "status": "analyzed",
       "fields": {

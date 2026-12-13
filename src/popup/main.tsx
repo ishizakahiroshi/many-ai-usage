@@ -14,6 +14,7 @@ import { USAGE_GUIDE_URL } from '../shared/samples';
 import { obsLog } from '../shared/perf';
 import { sendMessage } from '../shared/runtime';
 import { originPattern } from '../shared/url';
+import { openOptionsFromPopup } from './open-options';
 import './styles.css';
 
 function teachFailMessage(t: TranslateFn, reason?: string): string {
@@ -71,43 +72,7 @@ function lowestMetric(metrics: NormalizedMetric[]): string | null {
 }
 
 function openOptions(providerId?: string) {
-  const qs = providerId ? `?provider=${encodeURIComponent(providerId)}` : '';
-  const url = chrome.runtime.getURL(`options.html${qs}`);
-  // Background re-navigates zombie options tabs after extension reload.
-  // If the SW does not answer (sleep/hang), open from the popup as a fallback.
-  obsLog('popup.openOptions.click', { hasProvider: Boolean(providerId) });
-  let settled = false;
-  const fallback = window.setTimeout(() => {
-    if (settled) return;
-    settled = true;
-    obsLog('popup.openOptions.path', { path: 'fallback-timeout-700ms' });
-    void chrome.tabs.create({ url, active: true });
-  }, 700);
-  void sendMessage<{ opened?: boolean; tabId?: number }>({ type: 'OPEN_OPTIONS', providerId })
-    .then((result) => {
-      if (settled) {
-        obsLog('popup.openOptions.path', { path: 'bg-late-after-fallback', opened: result?.opened ?? false, tabId: result?.tabId });
-        return;
-      }
-      settled = true;
-      window.clearTimeout(fallback);
-      if (!result?.opened) {
-        obsLog('popup.openOptions.path', { path: 'popup-create-after-bg-false' });
-        void chrome.tabs.create({ url, active: true });
-        return;
-      }
-      obsLog('popup.openOptions.path', { path: 'bg', opened: true, tabId: result.tabId });
-    })
-    .catch((error: unknown) => {
-      if (settled) return;
-      settled = true;
-      window.clearTimeout(fallback);
-      obsLog('popup.openOptions.path', {
-        path: 'popup-create-after-bg-error',
-        error: error instanceof Error ? error.name : 'unknown',
-      });
-      void chrome.tabs.create({ url, active: true });
-    });
+  void openOptionsFromPopup(providerId);
 }
 
 function openSampleOptions() {
