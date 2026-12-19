@@ -15,7 +15,7 @@
     "lint": "tsc --noEmit"
   },
   "dependencies": {
-    "preact": "^11.2.0",
+    "preact": "^11.3.0",
     "valibot": "^1.6.0"
   },
   "devDependencies": {
