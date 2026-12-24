@@ -10,10 +10,12 @@ export interface ExtractedValue {
   semanticSignals: string[];
 }
 
-const NUMBER = '-?\\d+(?:[,.]\\d+)?';
+// '1,234,567.89' first: without it the match starts at the last two groups ('234,567').
+const NUMBER = '-?(?:\\d{1,3}(?:,\\d{3})+(?!\\d)(?:\\.\\d+)?|\\d+(?:[,.]\\d+)?)';
 
 function isYear(value: number, raw: string): boolean {
-  return /^\d{4}$/.test(raw.replace(/,/g, '')) && value >= 1900 && value <= 2100;
+  // Nobody writes a year as '2,026', so a separator means a count.
+  return /^\d{4}$/.test(raw) && value >= 1900 && value <= 2100;
 }
 
 function numberValue(value: string | null | undefined): number | null {
@@ -48,7 +50,9 @@ function preferredNumber(context: string): { value: number | null; unit: MetricU
   if (pair) {
     const first = numberValue(pair[1]);
     const total = numberValue(pair[2]);
-    if (first != null && total != null && !isYear(first, pair[1]) && !isYear(total, pair[2])) {
+    // '450 / 2000 requests' is a limit; '12/2026' without a unit or currency stays a date.
+    const counted = pair[3] != null || pair[0].includes('$');
+    if (first != null && total != null && (counted || (!isYear(first, pair[1]) && !isYear(total, pair[2])))) {
       return { value: first, unit: unitFor(context), pair: [first, total] };
     }
   }
@@ -64,6 +68,8 @@ function preferredNumber(context: string): { value: number | null; unit: MetricU
     const value = numberValue(match[0]);
     if (value != null && !isYear(value, match[0])) return { value, unit: unitFor(context) };
   }
+  // '2000 credits' with no other number around: the unit says it is a count, not a year.
+  if (unitMatch) return { value: numberValue(unitMatch[1]), unit: unitFor(unitMatch[0]) };
   return { value: null, unit: unitFor(context) };
 }
 

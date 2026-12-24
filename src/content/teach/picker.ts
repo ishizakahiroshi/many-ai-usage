@@ -406,7 +406,7 @@ function unitKind(unit: MetricUnit): MetricKind {
 function cleanLabel(value: string): string {
   return value
     .replace(/(?:\b(?:reset|resets|renew|renews)\b|リセット|更新|下次).*$/i, '')
-    .replace(/\$?\s*-?\d+(?:[,.]\d+)?(?:\s*\/\s*\$?\s*-?\d+(?:[,.]\d+)?)?\s*%?/g, ' ')
+    .replace(/\$?\s*-?\d+(?:[,.]\d+)*(?:\s*\/\s*\$?\s*-?\d+(?:[,.]\d+)*)?\s*%?/g, ' ')
     .replace(/\b(?:requests?|credits?|tokens?|sessions?|remaining|left|used)\b|リクエスト|クレジット|トークン|セッション|残り|使用/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();

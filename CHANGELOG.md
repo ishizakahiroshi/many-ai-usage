@@ -13,6 +13,11 @@ All notable changes to this project will be documented in this file.
 
 - New installations now start with zero providers; no provider definitions are bundled or seeded automatically.
 
+### Fixed
+
+- Values with several thousands separators (`1,234,567`), amounts with cents (`$1,250.50`), and limits such as `2,000` are read in full.
+- Reset times written with AM/PM, 午前/午後, or UTC are no longer shown hours off; a clock that cannot be read keeps the page's own text.
+
 ## [0.1.0] - 2026-07-14
 
 ### Added

@@ -95,6 +95,19 @@ function timezoneDate(
   return Number.isFinite(millis) ? new Date(millis) : null;
 }
 
+/** Hour on a 24-hour clock, or -1 (rejected by validDateParts) when '21:15 PM' makes no sense. */
+function hourOfDay(hour: number, meridiem: string | undefined): number {
+  if (!meridiem) return hour;
+  if (hour > 12) return -1;
+  return (hour % 12) + (/^(?:p|午後)/i.test(meridiem) ? 12 : 0);
+}
+
+/** A clock or time zone right after the parsed part that was not understood: do not guess. */
+function unreadClockFollows(rest: string, hasTime: boolean): boolean {
+  if (/^\s*(?:[zZ]|[+-]|\d|(?:UTC|GMT|JST|[PMCE][SD]T|[ap]\.?m)\b)/i.test(rest)) return true;
+  return !hasTime && /^.{0,12}?\d{1,2}\s*(?:[:：]\s*\d{2}|時)/.test(rest);
+}
+
 function plausibleResetIso(value: Date | null, now: number): string | null {
   if (!value || Number.isNaN(value.getTime()) || value.getTime() < now - MAX_PAST_RESET_MS) return null;
   return value.toISOString();
@@ -154,16 +167,16 @@ function relativeParts(text: string): Array<[number, string]> | null {
 export function parseResetText(text: string, now = Date.now()): string | null {
   if (!hasResetIntent(text)) return null;
   // Grok usage sheet:「2026年7月24日 9:15 にリセット」
-  const japanese = text.match(/(\d{4})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日(?:\s*(\d{1,2})\s*[:：]\s*(\d{2})(?:\s*([zZ]|[+-]\d{2}:?\d{2}))?)?/);
+  const japanese = text.match(/(\d{4})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日(?:\s*(午前|午後)?\s*(\d{1,2})\s*[:：]\s*(\d{2})(?:\s*([zZ]|[+-]\d{2}:?\d{2}))?)?/);
   if (japanese) {
     const matchEnd = (japanese.index ?? 0) + japanese[0].length;
-    if (/^\s*(?:[zZ]|[+-]|\d)/.test(text.slice(matchEnd))) return null;
+    if (unreadClockFollows(text.slice(matchEnd), japanese[5] != null)) return null;
     const year = Number(japanese[1]);
     const month = Number(japanese[2]);
     const day = Number(japanese[3]);
-    const hour = Number(japanese[4] ?? 0);
-    const minute = Number(japanese[5] ?? 0);
-    const suffix = japanese[6];
+    const hour = hourOfDay(Number(japanese[5] ?? 0), japanese[4]);
+    const minute = Number(japanese[6] ?? 0);
+    const suffix = japanese[7];
     return plausibleResetIso(
       suffix
         ? timezoneDate(year, month, day, hour, minute, 0, 0, suffix)
@@ -171,19 +184,19 @@ export function parseResetText(text: string, now = Date.now()): string | null {
       now,
     );
   }
-  const absolute = text.match(/(\d{4})[\/.\-](\d{1,2})[\/.\-](\d{1,2})(?:[ T](\d{1,2}):([0-9]{2})(?::([0-9]{2})(?:\.([0-9]{1,3}))?)?(?:\s*([zZ]|[+-]\d{2}:?\d{2}))?)?/);
+  const absolute = text.match(/(\d{4})[\/.\-](\d{1,2})[\/.\-](\d{1,2})(?:[ T](午前|午後)?\s*(\d{1,2}):([0-9]{2})(?::([0-9]{2})(?:\.([0-9]{1,3}))?)?(?:\s*([ap])\.?m\b\.?)?(?:\s*([zZ]|[+-]\d{2}:?\d{2}|(?:UTC|GMT)\b(?!\s*[+-])))?)?/i);
   if (absolute) {
     const matchEnd = (absolute.index ?? 0) + absolute[0].length;
     // Do not silently parse a local prefix when an unsupported/invalid timezone suffix follows.
-    if (/^\s*(?:[zZ]|[+-]|\d)/.test(text.slice(matchEnd))) return null;
+    if (unreadClockFollows(text.slice(matchEnd), absolute[5] != null)) return null;
     const year = Number(absolute[1]);
     const month = Number(absolute[2]);
     const day = Number(absolute[3]);
-    const hour = Number(absolute[4] ?? 0);
-    const minute = Number(absolute[5] ?? 0);
-    const second = Number(absolute[6] ?? 0);
-    const millisecond = Number((absolute[7] ?? '0').padEnd(3, '0'));
-    const suffix = absolute[8];
+    const hour = hourOfDay(Number(absolute[5] ?? 0), absolute[4] ?? absolute[9]);
+    const minute = Number(absolute[6] ?? 0);
+    const second = Number(absolute[7] ?? 0);
+    const millisecond = Number((absolute[8] ?? '0').padEnd(3, '0'));
+    const suffix = absolute[10] && /^(?:UTC|GMT)$/i.test(absolute[10]) ? 'Z' : absolute[10];
     const value = suffix
       ? timezoneDate(year, month, day, hour, minute, second, millisecond, suffix)
       : localDate(year, month, day, hour, minute, second, millisecond);
