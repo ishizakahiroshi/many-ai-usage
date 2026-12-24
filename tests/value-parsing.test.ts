@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { extractValue } from '../src/content/teach/extract';
 import { makeMetric } from '../src/content/teach/picker';
 import { parseResetText } from '../src/content/teach/reset';
-import { formatMetric, remainingPercent } from '../src/shared/format';
+import { formatMetric, remainingPercent, resetLabel } from '../src/shared/format';
 import type { NormalizedMetric } from '../src/shared/schema';
 
 const HOUR = 60 * 60_000;
@@ -125,6 +125,42 @@ describe('reset times on a 12-hour clock', () => {
     expect(parseResetText('Resets 2026-07-24 09:15 PST', now)).toBeNull();
     expect(parseResetText('Resets 2026-07-24 09:15 GMT+9', now)).toBeNull();
     expect(parseResetText('Resets 2026-07-24', now)).toBe(new Date(2026, 6, 24).toISOString());
+  });
+
+  it('reads JST, with or without brackets', () => {
+    expect(parseResetText('Resets 2026-07-24 09:15 JST', now)).toBe('2026-07-24T00:15:00.000Z');
+    expect(parseResetText('Resets 2026-07-24 9:15 PM (JST)', now)).toBe('2026-07-24T12:15:00.000Z');
+    expect(parseResetText('2026年7月24日 9:15 JST にリセット', now)).toBe('2026-07-24T00:15:00.000Z');
+    expect(parseResetText('2026年7月24日 9:15（JST）にリセット', now)).toBe('2026-07-24T00:15:00.000Z');
+  });
+
+  it('reads bracketed UTC and offsets', () => {
+    expect(parseResetText('Resets 2026-07-24 15:00 (UTC)', now)).toBe('2026-07-24T15:00:00.000Z');
+    expect(parseResetText('Resets 2026-07-24 15:00 (+09:00)', now)).toBe('2026-07-24T06:00:00.000Z');
+    expect(parseResetText('2026年7月24日 15:00 UTC にリセット', now)).toBe('2026-07-24T15:00:00.000Z');
+    expect(parseResetText('Resets 2026-07-24 15:00 +09:00 (JST)', now)).toBe('2026-07-24T06:00:00.000Z');
+  });
+
+  it('keeps the page text for any other zone name', () => {
+    for (const zone of ['(PST)', 'BST', 'IST', 'CEST', 'ET', '(UTC+9)', '(GMT-3)', 'Pacific Time', '(America/New_York)']) {
+      expect(parseResetText(`Resets 2026-07-24 15:00 ${zone}`, now), zone).toBeNull();
+    }
+    expect(parseResetText('Resets 2026-07-24 (UTC)', now)).toBeNull();
+  });
+
+  it('still reads local times followed by ordinary words', () => {
+    const local = new Date(2026, 6, 24, 15, 0).toISOString();
+    for (const rest of ['(5 days left)', 'local time', '(local time)', 'Upgrade for more', '.']) {
+      expect(parseResetText(`Resets 2026-07-24 15:00 ${rest}`, now), rest).toBe(local);
+    }
+    expect(parseResetText('Resets 2026-07-24 (5 days left)', now)).toBe(new Date(2026, 6, 24).toISOString());
+  });
+});
+
+describe('reset label text', () => {
+  it('keeps the zone at the end of a time that was not read', () => {
+    const text = 'Resets 2026-07-24 09:15 PST';
+    expect(resetLabel({ resetAt: null, resetLabel: text } as NormalizedMetric)).toBe(text);
   });
 });
 

@@ -16,7 +16,7 @@ All notable changes to this project will be documented in this file.
 ### Fixed
 
 - Values with several thousands separators (`1,234,567`), amounts with cents (`$1,250.50`), and limits such as `2,000` are read in full.
-- Reset times written with AM/PM, 午前/午後, or UTC are no longer shown hours off; a clock that cannot be read keeps the page's own text.
+- Reset times written with AM/PM, 午前/午後, UTC, or JST are no longer shown hours off; a clock in another named time zone keeps the page's own text, with the full text on hover.
 - Refresh uses the tab that already shows the usage page instead of navigating another tab of the same site, and opens usage views that depend on the URL hash.
 - Being signed out, signed in to another account, or opening an ordinary new chat no longer leads to "Re-teach needed"; the popup says what to do instead.
 - A provider whose host access was withdrawn shows **Allow access** again instead of an old value that never refreshes.

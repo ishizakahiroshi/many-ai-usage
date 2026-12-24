@@ -96,6 +96,7 @@ async function allowAccess(provider: ProviderConfig, reload: () => void): Promis
 
 function MiniMetric({ metric, lowest, t }: { metric: NormalizedMetric; lowest: boolean; t: TranslateFn }) {
   const value = remainingPercent(metric);
+  const reset = resetLabel(metric, t);
   return (
     <div class={`mini-metric ${lowest ? 'lowest' : ''}`} title={metric.evidence.value}>
       <div class="mini-topline">
@@ -104,7 +105,7 @@ function MiniMetric({ metric, lowest, t }: { metric: NormalizedMetric; lowest: b
         <strong>{formatMetric(metric)}</strong>
       </div>
       <div class="mini-bar" aria-hidden="true"><span class={`bar-fill ${level(metric)}`} style={{ width: `${Math.max(0, Math.min(100, value ?? 0))}%` }} /></div>
-      <div class="reset-label">{resetLabel(metric, t)}</div>
+      <div class="reset-label" title={reset}>{reset}</div>
     </div>
   );
 }

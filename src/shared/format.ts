@@ -55,6 +55,6 @@ export function resetLabel(metric: NormalizedMetric, t?: TranslateFn): string {
     const when = new Date(metric.resetAt).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
     return t ? t('format.resetAt', { when }) : `reset ${when}`;
   }
-  if (metric.resetLabel) return metric.resetLabel.replace(/\s+/g, ' ').slice(0, 24);
+  if (metric.resetLabel) return metric.resetLabel.replace(/\s+/g, ' ');
   return t ? t('format.resetUnknown') : 'reset unknown';
 }
