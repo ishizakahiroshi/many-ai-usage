@@ -281,9 +281,10 @@ async function updateFailure(providerId: string, reason: string, expectedRequest
   const provider = await getProvider(providerId);
   const state = await getRuntimeState(providerId);
   const now = new Date().toISOString();
-  const taughtFailure = provider?.mode === 'taught';
-  const consecutiveFailures = taughtFailure ? (state.consecutiveFailures ?? 0) + 1 : state.consecutiveFailures ?? 0;
-  const status = taughtFailure && consecutiveFailures >= NEEDS_TEACHING_FAILURE_THRESHOLD ? 'needs_teaching' as const : 'error' as const;
+  if (!provider) return;
+  // The page was not read here (signed out, other account, timeout, closed tab), so this says
+  // nothing about the taught anchors: only updateFromSnapshot counts towards needs_teaching.
+  const status = state.status === 'needs_teaching' ? state.status : 'error' as const;
   if (expectedRequestId && pendingRefreshes.get(providerId)?.requestId !== expectedRequestId) return;
   await setRuntimeState({
     ...state,
@@ -292,7 +293,6 @@ async function updateFailure(providerId: string, reason: string, expectedRequest
     status,
     errorLabel: reason,
     pageBinding: 'stale',
-    consecutiveFailures,
   });
 }
 
@@ -383,7 +383,7 @@ async function waitForTabComplete(tabId: number, timeoutMs = 12_000): Promise<ch
 async function ensureTabOnProviderUsage(provider: ProviderConfig, tabId: number, background = false): Promise<boolean> {
   try {
     let tab = await chrome.tabs.get(tabId);
-    if (isOnProviderUsageEntry(provider, tab.url)) {
+    if (isUsageViewOpen(provider, tab.url)) {
       await delay(350);
       return true;
     }
@@ -437,7 +437,10 @@ async function injectCapture(
       if (!isOnProviderUsageEntry(provider, tab.url)) return false;
     }
     // Re-executing content.js creates a new isolate that used to delete the open picker host.
-    if (!(await ensureContentScript(tabId))) return false;
+    if (!(await ensureContentScript(tabId))) {
+      if (force) throw new Error('This page could not be read. Check that it loads in the browser, then refresh.');
+      return false;
+    }
     if (force) {
       await delay(250);
       // Pin the capture: without providerId a refresh of the second account on a shared URL
@@ -565,11 +568,16 @@ async function handleProviderTabReady(tabId: number, currentUrl: string, cookieS
 }
 
 async function findMatchingTab(provider: ProviderConfig): Promise<chrome.tabs.Tab | null> {
-  const tabs = await chrome.tabs.query({});
-  return tabs.find((tab) => tab.id != null
+  const matching = (await chrome.tabs.query({})).filter((tab) => tab.id != null
     && tab.url
     && matchesProviderUrl(provider, tab.url)
-    && matchesProviderContainer(provider, tab)) ?? null;
+    && matchesProviderContainer(provider, tab));
+  // urlMatch can cover the whole site. Take the tab that already shows the usage page, so an
+  // explicit refresh does not navigate a chat tab away while the usage page is open next to it.
+  return matching.find((tab) => isUsageViewOpen(provider, tab.url))
+    ?? matching.find((tab) => isOnProviderUsageEntry(provider, tab.url))
+    ?? matching[0]
+    ?? null;
 }
 
 async function refreshProvider(providerId: string, background = false): Promise<{
@@ -580,8 +588,13 @@ async function refreshProvider(providerId: string, background = false): Promise<
 }> {
   const provider = await getProvider(providerId);
   if (!provider) return { started: false };
+  if (!(await hasPermission(provider))) {
+    // Access can be withdrawn in the browser's own settings; nothing would ever answer the refresh.
+    await refreshStateForPermission(provider);
+    return { started: false };
+  }
   const tab = await findMatchingTab(provider);
-  const existingIsUsageEntry = tab?.id != null && isOnProviderUsageEntry(provider, tab.url);
+  const existingIsUsageEntry = tab?.id != null && isUsageViewOpen(provider, tab.url);
   // A popup-triggered refresh is automatic.  It must not repurpose a user's ordinary chat
   // tab simply because its broad urlMatch happens to include the provider's host.
   if (tab?.id != null && (existingIsUsageEntry || !background)) {
@@ -619,7 +632,11 @@ async function refreshDashboard(): Promise<{ refreshed: number; skipped: number;
       delay(15_000).then(() => false),
     ]);
     if (!completed) {
-      await updateFailure(provider.id, 'Timed out while refreshing usage data.', started.requestId);
+      const landed = started.tabId == null ? null : await chrome.tabs.get(started.tabId).catch(() => null);
+      const reason = landed?.url && !isOnProviderUsageEntry(provider, landed.url)
+        ? 'The usage page did not open. Sign in to the service in this browser, then refresh.'
+        : 'Timed out while refreshing usage data.';
+      await updateFailure(provider.id, reason, started.requestId);
       finishRefresh(provider.id, started.requestId, started.tabId);
       return 'timed_out' as const;
     }
@@ -648,6 +665,16 @@ function isOnProviderUsageEntry(provider: ProviderConfig, currentUrl: string | u
   } catch {
     return false;
   }
+}
+
+/**
+ * True when the usage view itself is showing. Some services open it from the URL hash
+ * (`/new#settings/usage`), where the same path without the hash is an ordinary new chat.
+ */
+function isUsageViewOpen(provider: ProviderConfig, currentUrl: string | undefined): boolean {
+  if (!currentUrl || !isOnProviderUsageEntry(provider, currentUrl)) return false;
+  const wantHash = new URL(provider.url).hash;
+  return !wantHash || wantHash === new URL(currentUrl).hash;
 }
 
 export async function startPicker(
@@ -708,7 +735,7 @@ export async function startPicker(
   if (existing?.id != null) {
     const tabId = existing.id;
     arm(tabId, false);
-    const onUsageEntry = isOnProviderUsageEntry(provider, existing.url);
+    const onUsageEntry = isUsageViewOpen(provider, existing.url);
     try {
       if (!onUsageEntry) {
         // Navigate to the registered usage URL so the sheet/modal is visible for teaching.
@@ -1083,7 +1110,9 @@ export async function handleMessage(rawMessage: RuntimeMessage | unknown, sender
       const providers = dashboard.providers.map((provider) => {
         const snapshot = dashboard.snapshots[provider.id];
         const state = dashboard.runtimeStates[provider.id];
-        if (snapshot && state.status !== 'needs_teaching' && isStale(snapshot, provider)) {
+        // These two need the user's action; "stale" would hide the button for it.
+        const needsAction = state.status === 'needs_teaching' || state.status === 'needs_permission';
+        if (snapshot && !needsAction && isStale(snapshot, provider)) {
           return [provider.id, { ...state, stale: true, status: 'stale' as const }] as const;
         }
         return [provider.id, state] as const;
@@ -1152,6 +1181,13 @@ export async function handleMessage(rawMessage: RuntimeMessage | unknown, sender
       }
       if (!currentRefreshAccepts(message.providerId, requestId, sender?.tab?.id)) {
         return { ok: false, error: 'stale_capture_result' };
+      }
+      if (!requestId && snapshot.source === 'user_taught' && snapshot.metrics.length === 0) {
+        // An automatic read on the same path without the usage view (e.g. a new chat) finds
+        // nothing by design; it is not a failed read of the taught values.
+        const provider = await getProvider(message.providerId);
+        const tabUrl = sender?.tab?.url;
+        if (provider && isOnProviderUsageEntry(provider, tabUrl) && !isUsageViewOpen(provider, tabUrl)) return { ok: true };
       }
       await updateFromSnapshot(message.providerId, snapshot);
       finishRefresh(message.providerId, requestId, sender?.tab?.id);

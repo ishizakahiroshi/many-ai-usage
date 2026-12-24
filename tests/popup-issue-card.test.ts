@@ -57,10 +57,28 @@ function buttonLabels(card: HTMLElement): string[] {
   return [...card.querySelectorAll('button')].map((button) => button.textContent ?? '');
 }
 
+describe('popup issue card for a refresh that did not read the page', () => {
+  it('shows the latest reason, not the warning of an older reading', async () => {
+    sendMessage.mockImplementation(async (message: { type: string }) => (message.type === 'GET_DASHBOARD' ? {
+      ...dashboard,
+      snapshots: { fabrikam: { metrics: [], warningReason: 'Older warning', lastFailureReason: null } },
+      runtimeStates: { fabrikam: { status: 'error', confidence: 'taught', errorLabel: 'Sign in first' } },
+    } : undefined));
+    const card = await openIssueCard();
+    expect(card.querySelector('p')?.textContent).toBe('Sign in first');
+  });
+});
+
 describe('popup issue card for a provider that needs permission', () => {
   it('offers no delete button, so one click cannot drop taught values and account marks', async () => {
     const card = await openIssueCard();
     expect(buttonLabels(card)).not.toContain('common.delete');
+  });
+
+  it('offers Allow access but no Capture, which could not read anything yet', async () => {
+    const labels = buttonLabels(await openIssueCard());
+    expect(labels).toContain('popup.allowAccess');
+    expect(labels).not.toContain('popup.capture');
   });
 
   it('sends the user to that provider in settings, where deleting asks for confirmation', async () => {

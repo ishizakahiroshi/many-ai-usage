@@ -417,6 +417,165 @@ describe('background continuous teach sessions', () => {
     expect(sendTabMessage).not.toHaveBeenCalledWith(5, expect.objectContaining({ type: 'CAPTURE_NOW' }));
   }, 15_000);
 
+  function capturedSnapshot(metricIds: string[], capturedAt = new Date().toISOString()) {
+    return {
+      providerId: 'fixture:continuous',
+      displayName: 'Synthetic AI',
+      capturedAt,
+      source: 'user_taught' as const,
+      status: 'ok' as const,
+      metrics: metricIds.map((id) => ({
+        id,
+        label: id,
+        kind: 'percent' as const,
+        unit: 'percent' as const,
+        window: { id, label: id },
+        used: null,
+        remaining: 40,
+        total: 100,
+        resetAt: null,
+        resetLabel: null,
+        confidence: 'taught' as const,
+        evidence: { value: '40%', label: id, reset: null, semanticSignals: [] },
+      })),
+      warningReason: null,
+      lastFailureReason: null,
+    };
+  }
+
+  function storedState(status: string, extra: Record<string, unknown> = {}) {
+    return {
+      providerId: 'fixture:continuous',
+      lastAttemptAt: null,
+      lastSuccessAt: null,
+      lastFailureAt: null,
+      status,
+      stale: false,
+      confidence: 'taught',
+      evidenceSummary: [],
+      retryAfter: null,
+      pageBinding: 'bound',
+      errorLabel: null,
+      consecutiveFailures: 0,
+      ...extra,
+    };
+  }
+
+  const STATE_KEY = 'runtimeState:fixture:continuous';
+  const SNAPSHOT_KEY = 'snapshot:fixture:continuous';
+
+  it('refreshes the open usage tab even when a chat tab of the same site comes first', async () => {
+    state.providers[0] = { ...provider(), urlMatch: ['https://example.test/*'] };
+    (chrome.tabs.query as any) = vi.fn(async () => [
+      { id: 5, url: 'https://example.test/chat' },
+      { id: 6, url: 'https://example.test/usage' },
+    ]);
+    updateTab.mockClear();
+
+    const result = await background.handleMessage({ type: 'REFRESH_PROVIDER', providerId: 'fixture:continuous' });
+
+    expect(result).toMatchObject({ started: true, tabId: 6 });
+    expect(updateTab).not.toHaveBeenCalled();
+    expect(sendTabMessage).toHaveBeenCalledWith(6, expect.objectContaining({ type: 'CAPTURE_NOW' }));
+  });
+
+  describe('a usage view that is opened by the URL hash', () => {
+    const usageUrl = 'https://example.test/new#settings/usage';
+
+    beforeEach(() => {
+      state.providers[0] = {
+        ...provider(),
+        url: usageUrl,
+        urlMatch: ['https://example.test/*'],
+        mode: 'taught',
+        metrics: [metric('weekly', 'Weekly quota')],
+      };
+      state[SNAPSHOT_KEY] = capturedSnapshot(['weekly']);
+      state[STATE_KEY] = storedState('ok');
+    });
+
+    const emptyRead = (url: string) => background.handleMessage({
+      type: 'CAPTURE_RESULT',
+      providerId: 'fixture:continuous',
+      snapshot: { ...capturedSnapshot([]), status: 'no_data', warningReason: 'Re-teach needed for: Weekly quota.' },
+    }, { tab: { id: 5, url } } as chrome.runtime.MessageSender);
+
+    it('does not ask to re-teach because new chats were opened on the same path', async () => {
+      for (let visit = 0; visit < 4; visit += 1) await emptyRead('https://example.test/new');
+      expect(state[STATE_KEY]).toMatchObject({ status: 'ok', consecutiveFailures: 0 });
+      expect(state[SNAPSHOT_KEY].metrics).toHaveLength(1);
+    });
+
+    it('still counts failed reads while the usage view is open', async () => {
+      for (let visit = 0; visit < 3; visit += 1) await emptyRead(usageUrl);
+      expect(state[STATE_KEY].status).toBe('needs_teaching');
+    });
+
+    it('opens the usage view before an explicit refresh reads the page', async () => {
+      let current = 'https://example.test/new';
+      (chrome.tabs.query as any) = vi.fn(async () => [{ id: 5, url: current, status: 'complete' }]);
+      getTab.mockImplementation(async (tabId: number) => ({ id: tabId, url: current, status: 'complete' }));
+      updateTab.mockImplementation(async (_tabId: number, change: { url?: string }) => { if (change.url) current = change.url; });
+
+      await background.handleMessage({ type: 'REFRESH_PROVIDER', providerId: 'fixture:continuous' });
+
+      expect(updateTab).toHaveBeenCalledWith(5, expect.objectContaining({ url: usageUrl }));
+      expect(sendTabMessage).toHaveBeenCalledWith(5, expect.objectContaining({ type: 'CAPTURE_NOW' }));
+    }, 15_000);
+  });
+
+  it('reports lost host access instead of leaving a refresh unanswered', async () => {
+    state[SNAPSHOT_KEY] = capturedSnapshot(['weekly'], new Date(Date.now() - 60 * 60_000).toISOString());
+    state[STATE_KEY] = storedState('ok');
+    (chrome.permissions as any).contains = async () => false;
+    sendTabMessage.mockClear();
+
+    expect(await background.handleMessage({ type: 'REFRESH_PROVIDER', providerId: 'fixture:continuous' }))
+      .toEqual({ started: false });
+    expect(sendTabMessage).not.toHaveBeenCalled();
+    // The old snapshot must not turn this into an ordinary "stale" row that hides Allow access.
+    const dashboard = await background.handleMessage({ type: 'GET_DASHBOARD' }) as { runtimeStates: Record<string, { status: string }> };
+    expect(dashboard.runtimeStates['fixture:continuous'].status).toBe('needs_permission');
+  });
+
+  it('says so when the page cannot be read at all', async () => {
+    sendTabMessage.mockRejectedValue(new Error('no receiver'));
+    (chrome as any).scripting.executeScript = vi.fn(async () => { throw new Error('error page'); });
+    getTab.mockImplementation(async (tabId: number) => ({ id: tabId, url: 'https://example.test/usage', status: 'complete' }));
+
+    await background.handleMessage({ type: 'REFRESH_PROVIDER', providerId: 'fixture:continuous' });
+
+    expect(state[STATE_KEY]).toMatchObject({ status: 'error', errorLabel: expect.stringContaining('could not be read') });
+  });
+
+  it('does not ask to re-teach when the page was never read', async () => {
+    state.providers[0] = { ...provider(), mode: 'taught', metrics: [metric('weekly', 'Weekly quota')] };
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      await background.handleMessage({
+        type: 'CAPTURE_FAILURE',
+        providerId: 'fixture:continuous',
+        reason: 'This page is signed in to a different account.',
+      });
+    }
+    expect(state[STATE_KEY]).toMatchObject({ status: 'error', errorLabel: 'This page is signed in to a different account.' });
+  });
+
+  it('tells a signed-out user to sign in when Refresh all lands on another page', async () => {
+    state.providers[0] = { ...provider(), mode: 'taught', metrics: [metric('weekly', 'Weekly quota')] };
+    (chrome.tabs.query as any) = vi.fn(async () => []);
+    getTab.mockImplementation(async (tabId: number) => ({ id: tabId, url: 'https://example.test/login', status: 'complete' }));
+    vi.useFakeTimers();
+    try {
+      const refreshing = background.handleMessage({ type: 'REFRESH_DASHBOARD' });
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(await refreshing).toEqual({ refreshed: 0, skipped: 0, timedOut: 1 });
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(state[STATE_KEY]).toMatchObject({ status: 'error', errorLabel: expect.stringContaining('Sign in') });
+    expect(removeTab).toHaveBeenCalledWith(99);
+  });
+
   it('retires a refresh moved to another tab and rejects the old tab result', async () => {
     vi.spyOn(Date, 'now').mockReturnValue(123_456);
     (chrome.tabs.query as any) = vi.fn(async () => []);

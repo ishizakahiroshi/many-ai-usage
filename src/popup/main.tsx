@@ -196,7 +196,8 @@ function IssueCard({ provider, snapshot, state, reload, t }: {
   const needsTeaching = state.status === 'needs_teaching';
   // Snapshot may say "Re-teach needed for: …" while runtime status is still warning — the status
   // only flips after NEEDS_TEACHING_FAILURE_THRESHOLD consecutive failures (shared/schema.ts).
-  const reteachMessage = snapshot?.warningReason ?? snapshot?.lastFailureReason ?? state.errorLabel ?? '';
+  // errorLabel belongs to the last attempt; the snapshot can be older than a refresh that failed.
+  const reteachMessage = state.errorLabel ?? snapshot?.warningReason ?? snapshot?.lastFailureReason ?? '';
   const reteachMentioned = /re-teach|reteach|教え直/i.test(reteachMessage);
   const taughtMetrics = provider.metrics.filter((metric) => metric.enabled && metric.valueAnchor);
   // Must offer a teach entry whenever the UI tells the user to re-teach — Warning alone used to hide the button.
@@ -301,7 +302,7 @@ function IssueCard({ provider, snapshot, state, reload, t }: {
           : null}
         {showTrack && <button class="primary-action" disabled={teachBusy} onClick={() => startTeach()}>{t('popup.track')}</button>}
         <button onClick={() => void sendMessage({ type: 'OPEN_PROVIDER', providerId: provider.id })}>{t('popup.open')}</button>
-        <button onClick={() => refresh(provider.id, reload)}>{tile ? t('popup.reparse') : t('popup.capture')}</button>
+        {state.status !== 'needs_permission' && <button onClick={() => refresh(provider.id, reload)}>{tile ? t('popup.reparse') : t('popup.capture')}</button>}
         {/* No delete here: it drops taught values and account marks with no undo, so it lives only in options behind a confirm. */}
         {state.status === 'needs_permission' && <button onClick={() => openOptions(provider.id)}>{t('popup.settings')}</button>}
       </div>
