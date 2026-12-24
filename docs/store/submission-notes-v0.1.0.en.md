@@ -10,20 +10,20 @@ v0.1.0 is the first release. It uses a browser-local teach flow: the user choose
 - Re-find it with a fingerprint if the selector changes
 - Show Re-teach after three consecutive read failures
 - Keep un-taught pages as link tiles instead of guessing values
-- Start with zero providers; Try samples is an explicit opt-in action
+- Start with zero providers; Import starter pack is an explicit opt-in action
 
 ## Permission changes
 
 The extension uses `storage`, `tabs`, `scripting`, optional host access that the user grants for registered pages, and fixed host access to `https://raw.githubusercontent.com/ishizakahiroshi/*`.
 
-The fixed GitHub raw permission is used only after the user confirms Try samples. It fetches the documented `many-ai-usage/main/resources/starter.json` configuration and sample letter-badge icons. The pack contains seven provider settings; four include reviewed taught selectors/fingerprints. Responses are bounded and schema-validated data, contain no executable code or user data, and are never evaluated.
+The fixed GitHub raw permission is used only after the user confirms Import starter pack. It fetches the documented `many-ai-usage/main/resources/starter.json` configuration and sample letter-badge icons. The pack contains seven provider settings; four include reviewed taught selectors/fingerprints. Responses are bounded and schema-validated data, contain no executable code or user data, and are never evaluated.
 
 ## Data handling
 
 - No personal information, cookies, tokens, or account identifiers are collected
 - Page HTML and browsing history are not sent externally
 - There is no captured-data upload, external application server, or cloud sync
-- Try samples sends credential-free GET requests to the documented public GitHub raw starter and sample icons; no user data is included
+- Import starter pack sends credential-free GET requests to the documented public GitHub raw starter and sample icons; no user data is included
 - Settings and captured values stay in browser extension storage
 
 ## Support URL intent
@@ -36,5 +36,5 @@ Support points to `https://ishizakahiroshi.com/articles/many-ai-usage/support.ht
 - With multiple existing tabs on the same URL, verify only the selected/reused tab receives the picker and multiple metrics can be saved continuously
 - Change the page structure and verify fingerprint fallback and Re-teach
 - Deny host access and verify the needs_permission card
-- On an empty installation, open Try samples, cancel once, then confirm and verify seven entries are added without duplicates; four carry reviewed taught tracks and three remain page tiles until taught
+- On an empty installation, open Import starter pack, cancel once, then confirm and verify seven entries are added without duplicates; four carry reviewed taught tracks and three remain page tiles until taught
 - Open Settings → Report a problem, copy a synthetic report, and confirm no cookies/usage numbers/URLs are auto-filled

@@ -31,7 +31,7 @@ Permissions:
 
 - `storage`: store settings, taught selectors, and local snapshots
 - `tabs` / `scripting`: find registered pages and run the local reader
-- Fixed GitHub raw host access: fetch the documented starter configuration and sample letter-badge icons only after the user confirms Try samples
+- Fixed GitHub raw host access: fetch the documented starter configuration and sample letter-badge icons only after the user confirms Import starter pack
 - Optional host access: read only registered usage pages after the user grants access
 
 Suggested category: Productivity

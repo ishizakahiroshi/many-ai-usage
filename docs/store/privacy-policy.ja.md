@@ -1,6 +1,6 @@
 # プライバシーポリシー
 
-最終更新日: 2026-08-23
+最終更新日: 2026-12-25
 
 many-ai-usage は、ユーザーの個人情報を収集、保存、販売、共有しません。
 
@@ -12,7 +12,7 @@ Cookie、認証情報、トークン、アカウント識別子、閲覧履歴�
 
 独自の外部サーバーやクラウド同期は持たず、取得した利用状況データをアップロードしません。利用状況ページの読み取りと解析はユーザーのブラウザ内で完結します。
 
-初回起動時は、プロバイダーのページにも starter 供給元にもアクセスしません。ユーザーが **Try samples** の確認画面で同意した場合に限り、`https://raw.githubusercontent.com/ishizakahiroshi/many-ai-usage/main/resources/starter.json` を取得します。内容は表示名、URL pattern、任意の review 済み taught selector/fingerprint、サンプル文字アイコン URL という公開設定です。アイコンは同じ固定 host から一度だけ取得します。通信に Cookie、トークン、閲覧履歴、ページ本文、アカウント識別文字、取得済み usage 値などのユーザーデータは含まれません。応答は容量・schema を検証し、コードとして実行しません。
+初回起動時は、プロバイダーのページにも starter 供給元にもアクセスしません。ユーザーが **スターターを取り込む** の確認画面で同意した場合に限り、`https://raw.githubusercontent.com/ishizakahiroshi/many-ai-usage/main/resources/starter.json` を取得します。内容は表示名、URL pattern、任意の review 済み taught selector/fingerprint、サンプル文字アイコン URL という公開設定です。アイコンは同じ固定 host から一度だけ取得します。starter の JSON を貼り付けて取り込む場合は、そこに書かれたアイコンだけを同じ host から取得します。通信に Cookie、トークン、閲覧履歴、ページ本文、アカウント識別文字、取得済み usage 値などのユーザーデータは含まれません。応答は容量・schema を検証し、コードとして実行しません。
 
 ## ローカルに保存する情報
 

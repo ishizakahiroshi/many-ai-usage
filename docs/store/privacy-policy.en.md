@@ -1,6 +1,6 @@
 # Privacy Policy
 
-Last updated: 2026-08-23
+Last updated: 2026-12-25
 
 many-ai-usage does not collect, store, sell, or share personal information.
 
@@ -12,7 +12,7 @@ We do not collect cookies, credentials, tokens, account identifiers, browsing hi
 
 The extension has no cloud service and does not upload captured data. Reading and parsing registered usage pages happens entirely in the user's browser.
 
-On first run, no provider page or starter source is contacted. Only after the user confirms **Try samples** does the extension fetch `https://raw.githubusercontent.com/ishizakahiroshi/many-ai-usage/main/resources/starter.json`. It contains public configuration: display names, URL patterns, optional reviewed taught selectors/fingerprints, and sample letter-badge icon URLs. Icons are fetched once from the same fixed host. Requests send no cookies, tokens, browsing history, page HTML, identity text, captured values, or other user data. Responses are bounded and schema-validated and are not executed as code.
+On first run, no provider page or starter source is contacted. Only after the user confirms **Import starter pack** does the extension fetch `https://raw.githubusercontent.com/ishizakahiroshi/many-ai-usage/main/resources/starter.json`. It contains public configuration: display names, URL patterns, optional reviewed taught selectors/fingerprints, and sample letter-badge icon URLs. Icons are fetched once from the same fixed host; pasting starter JSON instead fetches only the icons it names there. Requests send no cookies, tokens, browsing history, page HTML, identity text, captured values, or other user data. Responses are bounded and schema-validated and are not executed as code.
 
 ## Information stored locally
 

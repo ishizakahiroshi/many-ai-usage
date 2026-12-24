@@ -1,6 +1,6 @@
 # many-ai-usage Privacy Policy
 
-Last updated: 2026-08-23
+Last updated: 2026-12-25
 
 many-ai-usage reads visible usage information from usage pages that the user registers and opens in their own browser. Parsing is performed locally by the extension.
 
@@ -16,11 +16,11 @@ For optional multi-account matching, it stores a text-free numeric DOM path to t
 
 The extension has no cloud service and does not upload captured data. It performs read-only capture and does not submit forms, send chats, or change provider settings.
 
-On first run, the extension does not contact provider pages or the starter source. Only when the user confirms **Try samples** does it fetch this public JSON file:
+On first run, the extension does not contact provider pages or the starter source. Only when the user confirms **Import starter pack** does it fetch this public JSON file:
 
 `https://raw.githubusercontent.com/ishizakahiroshi/many-ai-usage/main/resources/starter.json`
 
-That request retrieves public configuration: display names, URL patterns, optional reviewed taught selectors/fingerprints, and sample letter-badge icon URLs. Icons are fetched once from the same fixed GitHub raw host. Neither request includes cookies, authentication tokens, browsing history, page HTML, account identity text, captured usage values, or other user data. Responses are bounded and schema-validated data; they are never executed as code.
+That request retrieves public configuration: display names, URL patterns, optional reviewed taught selectors/fingerprints, and sample letter-badge icon URLs. Icons are fetched once from the same fixed GitHub raw host; pasting starter JSON instead fetches only the icons it names there. Neither request includes cookies, authentication tokens, browsing history, page HTML, account identity text, captured usage values, or other user data. Responses are bounded and schema-validated data; they are never executed as code.
 
 ## Permissions
 

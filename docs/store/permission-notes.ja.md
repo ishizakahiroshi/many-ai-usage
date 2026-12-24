@@ -9,7 +9,7 @@
 | `storage` | プロバイダ設定と取得済みスナップショットをブラウザ内だけに保存する |
 | `tabs` | 登録済み usage ページを開いているタブを探す。更新時に開く |
 | `scripting` | ユーザーがアクセスを許可した usage ページにローカル読み取り処理を注入する |
-| `https://raw.githubusercontent.com/ishizakahiroshi/*` への host access | 公開 starter 設定とサンプル文字アイコンを取得する。**Try samples** でユーザーが同意した後にのみ実行する |
+| `https://raw.githubusercontent.com/ishizakahiroshi/*` への host access | 公開 starter 設定とサンプル文字アイコンを取得する。**スターターを取り込む** でユーザーが同意した後にのみ実行する |
 
 ## 任意（optional）の権限
 
