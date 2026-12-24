@@ -576,6 +576,51 @@ describe('background continuous teach sessions', () => {
     expect(removeTab).toHaveBeenCalledWith(99);
   });
 
+  it('keeps a reported read problem when only the settings are saved', async () => {
+    state[SNAPSHOT_KEY] = capturedSnapshot(['weekly']);
+    state[STATE_KEY] = storedState('needs_teaching', { errorLabel: 'Re-teach needed for: Weekly quota.', consecutiveFailures: 3 });
+
+    await background.handleMessage({ type: 'UPSERT_PROVIDER', provider: { ...provider(), displayName: 'Renamed AI' }, permissionGranted: true });
+    expect(state[STATE_KEY]).toMatchObject({ status: 'needs_teaching', consecutiveFailures: 3 });
+
+    // A different page starts over: neither the old values nor the old problem belong to it.
+    await background.handleMessage({ type: 'UPSERT_PROVIDER', provider: { ...provider(), url: 'https://example.test/other' }, permissionGranted: true });
+    expect(state[SNAPSHOT_KEY]).toBeUndefined();
+    expect(state[STATE_KEY]).toMatchObject({ status: 'never_seen', errorLabel: null });
+  });
+
+  it('replaces taught values with the tile after the provider was switched to a page tile', async () => {
+    state.providers[0] = { ...provider(), mode: 'embed', metrics: [metric('weekly', 'Weekly quota')] };
+    state[SNAPSHOT_KEY] = capturedSnapshot(['weekly']);
+    state[STATE_KEY] = storedState('ok');
+    for (let visit = 0; visit < 3; visit += 1) {
+      await background.handleMessage({
+        type: 'CAPTURE_RESULT',
+        providerId: 'fixture:continuous',
+        snapshot: { ...capturedSnapshot([]), source: 'page_only' },
+      });
+    }
+    expect(state[SNAPSHOT_KEY]).toMatchObject({ source: 'page_only', metrics: [] });
+    expect(state[STATE_KEY].status).toBe('ok');
+  });
+
+  it('keeps the values of the other metrics when one is deleted', async () => {
+    state.providers[0] = { ...provider(), mode: 'taught', metrics: [metric('weekly', 'Weekly quota'), metric('broken', 'Broken')] };
+    state[SNAPSHOT_KEY] = { ...capturedSnapshot(['weekly']), status: 'warning', warningReason: 'Re-teach needed for: Broken.' };
+    state[STATE_KEY] = storedState('warning', { errorLabel: 'Re-teach needed for: Broken.', consecutiveFailures: 1 });
+
+    await background.handleMessage({ type: 'REMOVE_METRIC', providerId: 'fixture:continuous', metricId: 'broken' });
+    expect(state[SNAPSHOT_KEY].metrics.map((item: { id: string }) => item.id)).toEqual(['weekly']);
+    expect(state[SNAPSHOT_KEY].warningReason).toBeNull();
+    expect(state[STATE_KEY]).toMatchObject({ status: 'ok', errorLabel: null, consecutiveFailures: 0 });
+
+    // Without any taught value left, the provider is a page tile again instead of a failing read.
+    await background.handleMessage({ type: 'REMOVE_METRIC', providerId: 'fixture:continuous', metricId: 'weekly' });
+    expect(state.providers[0]).toMatchObject({ mode: 'auto', metrics: [] });
+    expect(state[SNAPSHOT_KEY]).toBeUndefined();
+    expect(state[STATE_KEY].status).toBe('never_seen');
+  });
+
   it('retires a refresh moved to another tab and rejects the old tab result', async () => {
     vi.spyOn(Date, 'now').mockReturnValue(123_456);
     (chrome.tabs.query as any) = vi.fn(async () => []);

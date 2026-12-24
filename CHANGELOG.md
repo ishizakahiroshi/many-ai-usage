@@ -20,6 +20,9 @@ All notable changes to this project will be documented in this file.
 - Refresh uses the tab that already shows the usage page instead of navigating another tab of the same site, and opens usage views that depend on the URL hash.
 - Being signed out, signed in to another account, or opening an ordinary new chat no longer leads to "Re-teach needed"; the popup says what to do instead.
 - A provider whose host access was withdrawn shows **Allow access** again instead of an old value that never refreshes.
+- Deleting one tracked metric keeps the values of the others, and deleting the last one turns the provider back into a page tile.
+- Saving provider settings no longer hides a reported read problem, and a provider switched to **Page tile** stops showing old values.
+- Overwriting a provider from a starter pack with a different page drops the values read from the previous page.
 
 ## [0.1.0] - 2026-07-14
 

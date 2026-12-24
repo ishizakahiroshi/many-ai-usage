@@ -215,7 +215,8 @@ async function updateFromSnapshot(providerId: string, snapshot: import('../share
   // usage sheet unmounts / navigates away and returns metrics:[]. Never wipe a good snapshot.
   const incomingEmpty = snapshot.metrics.length === 0;
   const previousHasData = (previous?.metrics.length ?? 0) > 0;
-  if (incomingEmpty && previousHasData) {
+  // A provider switched to a page tile has no values to protect: its tile replaces them.
+  if (incomingEmpty && previousHasData && provider.mode === 'taught') {
     const consecutiveFailures = (state.consecutiveFailures ?? 0) + 1;
     const status = consecutiveFailures >= NEEDS_TEACHING_FAILURE_THRESHOLD ? 'needs_teaching' as const : 'warning' as const;
     diagLog('bg.snapshot.keep-previous', {
@@ -1060,9 +1061,7 @@ async function requestPermission(providerId: string): Promise<{ granted: boolean
   if (!provider) return { granted: false };
   try {
     const granted = await chrome.permissions.request({ origins: [originPattern(provider.url)] });
-    const snapshot = await getSnapshot(providerId);
-    const state = await getRuntimeState(providerId);
-    await setRuntimeState({ ...state, status: granted ? (snapshot ? 'ok' : 'never_seen') : 'needs_permission', errorLabel: granted ? null : 'Host permission was denied.' });
+    await syncPermission(providerId, granted);
     return { granted };
   } catch (error) {
     await updateFailure(providerId, error instanceof Error ? error.message : 'Permission request failed');
@@ -1073,6 +1072,9 @@ async function requestPermission(providerId: string): Promise<{ granted: boolean
 async function syncPermission(providerId: string, granted: boolean): Promise<void> {
   const snapshot = await getSnapshot(providerId);
   const state = await getRuntimeState(providerId);
+  // Having access resolves only a missing-access state. A reported read problem must survive an
+  // ordinary Save, or old values would be shown as "ok".
+  if (granted && state.status !== 'needs_permission') return;
   await setRuntimeState({
     ...state,
     status: granted ? (snapshot ? 'ok' : 'never_seen') : 'needs_permission',
@@ -1235,7 +1237,10 @@ export async function handleMessage(rawMessage: RuntimeMessage | unknown, sender
       }
       const previous = await getProvider(provider.id);
       if (!(await upsertProvider(provider))) return { saved: false, error: 'invalid_provider' };
-      if (previous && previous.url !== provider.url) await clearSnapshot(provider.id);
+      if (previous && previous.url !== provider.url) {
+        await clearSnapshot(provider.id);
+        await setRuntimeState(makeRuntimeState(provider.id));
+      }
       if (message.permissionGranted) await syncPermission(provider.id, true);
       else await setRuntimeState({ ...makeRuntimeState(provider.id, 'needs_permission'), errorLabel: 'Host permission is required to read this page.' });
       return { saved: true };
@@ -1360,10 +1365,27 @@ export async function handleMessage(rawMessage: RuntimeMessage | unknown, sender
       if (!provider) return { removed: false };
       const metrics = provider.metrics.filter((metric) => metric.metricId !== message.metricId);
       if (metrics.length === provider.metrics.length) return { removed: false };
-      if (!(await upsertProvider({ ...provider, metrics, updatedAt: new Date().toISOString() }))) return { removed: false };
-      await clearSnapshot(provider.id);
+      // Without a taught value left there is nothing to read, so the provider is a page tile again.
+      const mode = metrics.length === 0 && provider.mode === 'taught' ? 'auto' as const : provider.mode;
+      if (!(await upsertProvider({ ...provider, mode, metrics, updatedAt: new Date().toISOString() }))) return { removed: false };
+      const snapshot = await getSnapshot(provider.id);
       const state = await getRuntimeState(provider.id);
-      await setRuntimeState({ ...state, status: 'never_seen', errorLabel: null });
+      const values = snapshot?.metrics.filter((metric) => metric.id !== message.metricId) ?? [];
+      if (!snapshot || values.length === 0) {
+        await clearSnapshot(provider.id);
+        await setRuntimeState({ ...state, status: 'never_seen', errorLabel: null, consecutiveFailures: 0 });
+        return { removed: true };
+      }
+      // Keep the other values. When the deleted metric was the only unread one, its warning goes too.
+      const allRead = metrics.every((metric) => !metric.enabled || !metric.valueAnchor || values.some((value) => value.id === metric.metricId));
+      await setSnapshot({
+        ...snapshot,
+        metrics: values,
+        ...(allRead ? { status: 'ok' as const, warningReason: null, lastFailureReason: null } : {}),
+      });
+      if (allRead && (state.status === 'warning' || state.status === 'needs_teaching')) {
+        await setRuntimeState({ ...state, status: 'ok', errorLabel: null, consecutiveFailures: 0 });
+      }
       return { removed: true };
     }
     case 'RESET_TEACH': {

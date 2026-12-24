@@ -10,6 +10,8 @@ import {
   getSnapshot,
   initializeStorage,
   reorderProviders,
+  setRuntimeState,
+  setSnapshot,
   upsertProvider,
 } from '../src/shared/storage';
 
@@ -209,6 +211,25 @@ describe('provider ordering persistence', () => {
     expect(result).toEqual({ added: [], skipped: ['sample:dup'], replaced: ['sample:dup'] });
     expect((await getProviders()).map((item) => [item.id, item.displayName]))
       .toEqual([['sample:dup', 'First copy']]);
+  });
+
+  it('drops the stored values when a replaced starter entry points at another page', async () => {
+    const original = provider('sample:moved', 0);
+    await applyStarterProviders([original]);
+    const moved = { ...original, url: 'https://other.example.com/usage', urlMatch: ['https://other.example.com/usage*'] };
+    const snapshot = {
+      providerId: original.id, displayName: original.displayName, capturedAt: '2026-07-16T00:00:00.000Z', source: 'user_taught' as const,
+      status: 'ok' as const, metrics: [], warningReason: null, lastFailureReason: null,
+    };
+    await setSnapshot(snapshot);
+    await setRuntimeState({ ...(await getRuntimeState(original.id)), status: 'ok' });
+
+    await applyStarterProviders([{ ...original, displayName: 'Same page' }], { replaceExisting: true });
+    expect(await getSnapshot(original.id)).not.toBeNull();
+
+    await applyStarterProviders([moved], { replaceExisting: true });
+    expect(await getSnapshot(original.id)).toBeNull();
+    expect((await getRuntimeState(original.id)).status).toBe('needs_permission');
   });
 
   it('migrates pre-v2 combined snapshots/runtimeStates objects to per-provider keys without losing data', async () => {
