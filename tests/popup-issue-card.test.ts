@@ -67,6 +67,22 @@ describe('popup issue card for a refresh that did not read the page', () => {
     const card = await openIssueCard();
     expect(card.querySelector('p')?.textContent).toBe('Sign in first');
   });
+
+  it('shows the reason instead of an ordinary row while older values are still stored', async () => {
+    const value = {
+      id: 'weekly', label: 'Weekly', kind: 'percent', unit: 'percent', window: { id: 'weekly', label: 'Weekly' },
+      used: null, remaining: 40, total: 100, resetAt: null, resetLabel: null, confidence: 'taught',
+      evidence: { value: '40%', label: 'Weekly', reset: null, semanticSignals: [] },
+    };
+    sendMessage.mockImplementation(async (message: { type: string }) => (message.type === 'GET_DASHBOARD' ? {
+      ...dashboard,
+      snapshots: { fabrikam: { capturedAt: '2026-07-16T00:00:00.000Z', metrics: [value], warningReason: null, lastFailureReason: null } },
+      runtimeStates: { fabrikam: { status: 'error', confidence: 'taught', errorLabel: 'Sign in first' } },
+    } : undefined));
+    const card = await openIssueCard();
+    expect(card.querySelector('p')?.textContent).toBe('Sign in first');
+    expect(document.querySelector('.provider-row')).toBeNull();
+  });
 });
 
 describe('popup page', () => {

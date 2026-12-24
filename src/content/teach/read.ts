@@ -1,3 +1,4 @@
+import { HEADLINE_FALLBACK_SIGNAL, HEADLINE_FALLBACK_WARNING } from '../../shared/schema';
 import type { AnchorFingerprint, NormalizedMetric, NormalizedSnapshot, ProviderConfig, TaughtMetric } from '../../shared/schema';
 import { diagLog } from '../../shared/perf';
 import { urlForLog } from '../../shared/url';
@@ -186,7 +187,7 @@ export function readTaught(document: Document, provider: ProviderConfig, now = D
         label: displayLabel,
         reset: resetLabel,
         semanticSignals: headlineFallback
-          ? [...extracted.semanticSignals, 'headline-fallback']
+          ? [...extracted.semanticSignals, HEADLINE_FALLBACK_SIGNAL]
           : extracted.semanticSignals,
       },
     });
@@ -200,7 +201,7 @@ export function readTaught(document: Document, provider: ProviderConfig, now = D
     warningParts.push(`Re-teach needed for: ${missingLabels}. Open the registered usage URL so the values are visible on the page.`);
   }
   if (usedHeadlineFallback) {
-    warningParts.push('Used page total as a temporary fallback. Delete broken tracks and teach the big total for a clean setup.');
+    warningParts.push(HEADLINE_FALLBACK_WARNING);
   }
   const status = metrics.length > 0 ? (missing.length || usedHeadlineFallback ? 'warning' : 'ok') : 'no_data';
   diagLog('read.done', {

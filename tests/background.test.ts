@@ -436,7 +436,7 @@ describe('background continuous teach sessions', () => {
         resetAt: null,
         resetLabel: null,
         confidence: 'taught' as const,
-        evidence: { value: '40%', label: id, reset: null, semanticSignals: [] },
+        evidence: { value: '40%', label: id, reset: null, semanticSignals: [] as string[] },
       })),
       warningReason: null,
       lastFailureReason: null,
@@ -560,6 +560,20 @@ describe('background continuous teach sessions', () => {
     expect(state[STATE_KEY]).toMatchObject({ status: 'error', errorLabel: 'This page is signed in to a different account.' });
   });
 
+  it('keeps the reason of a failed refresh visible when the stored values are old', async () => {
+    state.providers[0] = { ...provider(), mode: 'taught', metrics: [metric('weekly', 'Weekly quota')] };
+    state[SNAPSHOT_KEY] = capturedSnapshot(['weekly'], new Date(Date.now() - 60 * 60_000).toISOString());
+    state[STATE_KEY] = storedState('ok');
+    const shown = async () => (await background.handleMessage({ type: 'GET_DASHBOARD' }) as {
+      runtimeStates: Record<string, { status: string; errorLabel: string | null }>;
+    }).runtimeStates['fixture:continuous'];
+    expect((await shown()).status).toBe('stale');
+
+    await background.handleMessage({ type: 'CAPTURE_FAILURE', providerId: 'fixture:continuous', reason: 'Sign in to the service, then refresh.' });
+    // The popup lists "stale" as an ordinary row, which shows no reason.
+    expect(await shown()).toMatchObject({ status: 'error', errorLabel: 'Sign in to the service, then refresh.' });
+  });
+
   it('tells a signed-out user to sign in when Refresh all lands on another page', async () => {
     state.providers[0] = { ...provider(), mode: 'taught', metrics: [metric('weekly', 'Weekly quota')] };
     (chrome.tabs.query as any) = vi.fn(async () => []);
@@ -604,6 +618,17 @@ describe('background continuous teach sessions', () => {
     expect(state[STATE_KEY].status).toBe('ok');
   });
 
+  it('drops the old values and the re-teach notice as soon as a page tile is saved', async () => {
+    const taught = { ...provider(), mode: 'taught' as const, metrics: [metric('weekly', 'Weekly quota')] };
+    state.providers[0] = taught;
+    state[SNAPSHOT_KEY] = capturedSnapshot(['weekly']);
+    state[STATE_KEY] = storedState('needs_teaching', { errorLabel: 'Re-teach needed for: Weekly quota.', consecutiveFailures: 3 });
+
+    await background.handleMessage({ type: 'UPSERT_PROVIDER', provider: { ...taught, mode: 'embed' }, permissionGranted: true });
+    expect(state[SNAPSHOT_KEY]).toBeUndefined();
+    expect(state[STATE_KEY]).toMatchObject({ status: 'never_seen', errorLabel: null, consecutiveFailures: 0 });
+  });
+
   it('keeps the values of the other metrics when one is deleted', async () => {
     state.providers[0] = { ...provider(), mode: 'taught', metrics: [metric('weekly', 'Weekly quota'), metric('broken', 'Broken')] };
     state[SNAPSHOT_KEY] = { ...capturedSnapshot(['weekly']), status: 'warning', warningReason: 'Re-teach needed for: Broken.' };
@@ -619,6 +644,21 @@ describe('background continuous teach sessions', () => {
     expect(state.providers[0]).toMatchObject({ mode: 'auto', metrics: [] });
     expect(state[SNAPSHOT_KEY]).toBeUndefined();
     expect(state[STATE_KEY].status).toBe('never_seen');
+  });
+
+  it('keeps saying that a remaining value is only the page total after an unread metric is deleted', async () => {
+    const snapshot = capturedSnapshot(['weekly']);
+    snapshot.metrics[0]!.evidence.semanticSignals = ['headline-fallback'];
+    const warning = 'Re-teach needed for: Broken. Used page total as a temporary fallback.';
+    state.providers[0] = { ...provider(), mode: 'taught', metrics: [metric('weekly', 'Weekly quota'), metric('broken', 'Broken')] };
+    state[SNAPSHOT_KEY] = { ...snapshot, status: 'warning', warningReason: warning, lastFailureReason: 'Unable to read: Broken.' };
+    state[STATE_KEY] = storedState('needs_teaching', { errorLabel: warning, consecutiveFailures: 3 });
+
+    await background.handleMessage({ type: 'REMOVE_METRIC', providerId: 'fixture:continuous', metricId: 'broken' });
+    expect(state[SNAPSHOT_KEY]).toMatchObject({ status: 'warning', lastFailureReason: null });
+    expect(state[SNAPSHOT_KEY].warningReason).toMatch(/^Used page total/);
+    expect(state[STATE_KEY]).toMatchObject({ status: 'warning', consecutiveFailures: 0 });
+    expect(state[STATE_KEY].errorLabel).toMatch(/^Used page total/);
   });
 
   it('retires a refresh moved to another tab and rejects the old tab result', async () => {

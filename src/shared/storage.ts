@@ -154,6 +154,7 @@ async function applyStarterProvidersUnlocked(
   // the first entry wins and later repeats are reported as skipped.
   const appliedIds = new Set<string>();
   const movedIds: string[] = [];
+  const untaughtIds: string[] = [];
 
   for (const remoteProvider of remote) {
     if (appliedIds.has(remoteProvider.id)) {
@@ -199,6 +200,7 @@ async function applyStarterProvidersUnlocked(
     nextProviders = nextProviders.map((provider) => (provider.id === merged.id ? merged : provider));
     replaced.push(remoteProvider.id);
     if (existing.url !== merged.url) movedIds.push(merged.id);
+    else if (existing.mode === 'taught' && merged.mode !== 'taught') untaughtIds.push(merged.id);
     appliedIds.add(remoteProvider.id);
   }
 
@@ -209,6 +211,11 @@ async function applyStarterProvidersUnlocked(
   await localStorage().set({ [PROVIDERS_KEY]: nextProviders });
   // The stored values were read from the previous page, and access may be missing for the new one.
   if (movedIds.length > 0) await localStorage().remove(movedIds.flatMap((id) => [snapshotKey(id), runtimeStateKey(id)]));
+  // Same page, but its taught values are no longer read: drop them and their problems, keep the access state.
+  for (const id of untaughtIds) {
+    await clearSnapshot(id);
+    if ((await getRuntimeState(id)).status !== 'needs_permission') await setRuntimeState(makeRuntimeState(id));
+  }
   // Per-provider keys: only touch the ids this call actually affects, never a shared object.
   const touchedIds = [...added, ...replaced];
   const existingResult = await localStorage().get(touchedIds.map(runtimeStateKey));

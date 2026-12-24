@@ -227,6 +227,13 @@ describe('provider ordering persistence', () => {
     await applyStarterProviders([{ ...original, displayName: 'Same page' }], { replaceExisting: true });
     expect(await getSnapshot(original.id)).not.toBeNull();
 
+    // Overwriting a taught provider with a page tile leaves nothing that would read those values.
+    await applyStarterProviders([{ ...original, mode: 'taught' }], { replaceExisting: true });
+    await applyStarterProviders([{ ...original, mode: 'embed' }], { replaceExisting: true });
+    expect(await getSnapshot(original.id)).toBeNull();
+    expect((await getRuntimeState(original.id)).status).toBe('never_seen');
+    await setSnapshot(snapshot);
+
     await applyStarterProviders([moved], { replaceExisting: true });
     expect(await getSnapshot(original.id)).toBeNull();
     expect((await getRuntimeState(original.id)).status).toBe('needs_permission');

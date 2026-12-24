@@ -2,6 +2,8 @@ import type { RuntimeMessage, PickerMode, ProviderContext } from '../shared/mess
 import { hashAccountKey } from '../shared/account';
 import { tabCookieStoreId, tabCreateProperties } from '../shared/containers';
 import {
+  HEADLINE_FALLBACK_SIGNAL,
+  HEADLINE_FALLBACK_WARNING,
   isStale,
   makeRuntimeState,
   NEEDS_TEACHING_FAILURE_THRESHOLD,
@@ -1112,8 +1114,10 @@ export async function handleMessage(rawMessage: RuntimeMessage | unknown, sender
       const providers = dashboard.providers.map((provider) => {
         const snapshot = dashboard.snapshots[provider.id];
         const state = dashboard.runtimeStates[provider.id];
-        // These two need the user's action; "stale" would hide the button for it.
-        const needsAction = state.status === 'needs_teaching' || state.status === 'needs_permission';
+        // These need the user's action; "stale" would hide the button or the reason for it.
+        const failedSinceCapture = state.status === 'error' && state.lastFailureAt != null && snapshot != null
+          && Date.parse(state.lastFailureAt) > Date.parse(snapshot.capturedAt);
+        const needsAction = state.status === 'needs_teaching' || state.status === 'needs_permission' || failedSinceCapture;
         if (snapshot && !needsAction && isStale(snapshot, provider)) {
           return [provider.id, { ...state, stale: true, status: 'stale' as const }] as const;
         }
@@ -1237,7 +1241,8 @@ export async function handleMessage(rawMessage: RuntimeMessage | unknown, sender
       }
       const previous = await getProvider(provider.id);
       if (!(await upsertProvider(provider))) return { saved: false, error: 'invalid_provider' };
-      if (previous && previous.url !== provider.url) {
+      // Values and problems of another page, or of taught values that are no longer read, do not apply.
+      if (previous && (previous.url !== provider.url || (previous.mode === 'taught' && provider.mode !== 'taught'))) {
         await clearSnapshot(provider.id);
         await setRuntimeState(makeRuntimeState(provider.id));
       }
@@ -1378,13 +1383,17 @@ export async function handleMessage(rawMessage: RuntimeMessage | unknown, sender
       }
       // Keep the other values. When the deleted metric was the only unread one, its warning goes too.
       const allRead = metrics.every((metric) => !metric.enabled || !metric.valueAnchor || values.some((value) => value.id === metric.metricId));
+      // A page total standing in for a taught value still has to say so.
+      const usesFallback = values.some((value) => value.evidence.semanticSignals.includes(HEADLINE_FALLBACK_SIGNAL));
+      const status = usesFallback ? 'warning' as const : 'ok' as const;
+      const warningReason = usesFallback ? HEADLINE_FALLBACK_WARNING : null;
       await setSnapshot({
         ...snapshot,
         metrics: values,
-        ...(allRead ? { status: 'ok' as const, warningReason: null, lastFailureReason: null } : {}),
+        ...(allRead ? { status, warningReason, lastFailureReason: null } : {}),
       });
       if (allRead && (state.status === 'warning' || state.status === 'needs_teaching')) {
-        await setRuntimeState({ ...state, status: 'ok', errorLabel: null, consecutiveFailures: 0 });
+        await setRuntimeState({ ...state, status, errorLabel: warningReason, consecutiveFailures: 0 });
       }
       return { removed: true };
     }
