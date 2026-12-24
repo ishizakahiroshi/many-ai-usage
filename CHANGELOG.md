@@ -23,6 +23,7 @@ All notable changes to this project will be documented in this file.
 - Deleting one tracked metric keeps the values of the others, and deleting the last one turns the provider back into a page tile.
 - Saving provider settings no longer hides a reported read problem, and a provider switched to **Page tile** stops showing old values.
 - Overwriting a provider from a starter pack with a different page drops the values read from the previous page.
+- Firefox: saving a provider and **Track** ask for host access again; the request used to be made too late for Firefox to accept it.
 
 ## [0.1.0] - 2026-07-14
 

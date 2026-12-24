@@ -228,8 +228,8 @@ function IssueCard({ provider, snapshot, state, reload, t }: {
   const ensurePermission = async (): Promise<boolean> => {
     try {
       const origin = originPattern(provider.url);
-      const allowed = await chrome.permissions.contains({ origins: [origin] });
-      if (allowed) return true;
+      // First call of the click on purpose: Firefox refuses a request made after an await. It does
+      // not prompt when access is already granted.
       const granted = await chrome.permissions.request({ origins: [origin] });
       await sendMessage({ type: 'SYNC_PERMISSION', providerId: provider.id, granted });
       if (!granted) {

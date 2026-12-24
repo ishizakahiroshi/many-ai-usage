@@ -69,6 +69,26 @@ describe('popup issue card for a refresh that did not read the page', () => {
   });
 });
 
+describe('popup track button', () => {
+  it('asks for host access while the click is still being handled', async () => {
+    // Firefox refuses permissions.request after the first await of a click handler.
+    let handlingClick = false;
+    const request = vi.fn(async () => handlingClick);
+    (chrome.permissions as unknown as { request: typeof request }).request = request;
+    sendMessage.mockImplementation(async (message: { type: string }) => {
+      if (message.type === 'GET_DASHBOARD') return { ...dashboard, runtimeStates: { fabrikam: { status: 'never_seen', confidence: 'none' } } };
+      return { started: false, reason: 'tab_create_failed' };
+    });
+    const card = await openIssueCard();
+    const track = [...card.querySelectorAll('button')].find((button) => button.textContent === 'popup.track')!;
+    handlingClick = true;
+    track.click();
+    handlingClick = false;
+    await vi.waitFor(() => expect(sendMessage).toHaveBeenCalledWith(expect.objectContaining({ type: 'START_PICKER' })));
+    expect(await request.mock.results[0]!.value).toBe(true);
+  });
+});
+
 describe('popup issue card for a provider that needs permission', () => {
   it('offers no delete button, so one click cannot drop taught values and account marks', async () => {
     const card = await openIssueCard();

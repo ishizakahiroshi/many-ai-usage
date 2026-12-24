@@ -23,7 +23,7 @@ import { buildGitHubIssueUrl, buildReportBody, detectBrowser, githubOpenUserMess
 import { fetchStarterPack, isSampleProviderId, parseStarterPackText, STARTER_PACK_URL, USAGE_GUIDE_URL } from '../shared/samples';
 import { obsLog, perfLog, perfNow } from '../shared/perf';
 import { sendMessage } from '../shared/runtime';
-import { originChanged, originPattern, sameOriginAndPath, urlWithoutHash } from '../shared/url';
+import { originPattern, sameOriginAndPath, urlWithoutHash } from '../shared/url';
 import { modeForSave, providerSaved, starterApplyFailed, type StarterApplyResult } from './responses';
 import './styles.css';
 
@@ -62,9 +62,13 @@ async function permissionFor(url: string): Promise<boolean> {
   try { return await chrome.permissions.contains({ origins: [originPattern(url)] }); } catch { return false; }
 }
 
+/**
+ * Must be the first browser call of a click handler: Firefox refuses permissions.request once the
+ * handler has awaited anything. It resolves without a prompt when access is already granted.
+ */
 async function requestPermission(url: string): Promise<boolean> {
   if (!validUrl(url)) return false;
-  try { return await chrome.permissions.request({ origins: [originPattern(url)] }); } catch { return false; }
+  try { return await chrome.permissions.request({ origins: [originPattern(url)] }); } catch { return permissionFor(url); }
 }
 
 function requestedProviderId(): string | null {
@@ -246,11 +250,8 @@ function OptionsApp() {
     if (!validUrl(draft.url)) return setMessage(t('options.msgNeedUrl'));
     const now = new Date().toISOString();
     const existing = selectedProvider;
-    let granted = await permissionFor(draft.url);
-    if (!granted || (existing && originChanged(existing.url, draft.url))) {
-      setMessage(t('options.msgRequestingAccess'));
-      granted = await requestPermission(draft.url);
-    }
+    setMessage(t('options.msgRequestingAccess'));
+    const granted = await requestPermission(draft.url);
     const provider: ProviderConfig = {
       schema: 'many-ai-usage.provider.v1',
       id: draft.id || `custom:${crypto.randomUUID?.() ?? Date.now()}`,
@@ -309,11 +310,8 @@ function OptionsApp() {
 
   const trackSelected = async (metricId?: string, pickerMode: PickerMode = 'metrics', resetFirst = false) => {
     if (!t || !selectedProvider) return;
-    let granted = await permissionFor(selectedProvider.url);
-    if (!granted) {
-      granted = await requestPermission(selectedProvider.url);
-      await sendMessage({ type: 'SYNC_PERMISSION', providerId: selectedProvider.id, granted });
-    }
+    const granted = await requestPermission(selectedProvider.url);
+    await sendMessage({ type: 'SYNC_PERMISSION', providerId: selectedProvider.id, granted });
     if (!granted) {
       setMessage(t('options.msgTeachNeedAccess'));
       reload();

@@ -78,11 +78,3 @@ export function matchesProviderUrl(provider: ProviderConfig, currentUrl: string)
   }
   return false;
 }
-
-export function originChanged(previous: string, next: string): boolean {
-  try {
-    return new URL(previous).origin !== new URL(next).origin;
-  } catch {
-    return previous !== next;
-  }
-}
