@@ -113,6 +113,9 @@ const OTHER_ZONE = /^\s*[(（]?\s*(?:(?:UTC|GMT|JST|[PMCE][SD]T)\b|[+-]\d)/i;
 /** After a clock: any abbreviation ('BST', 'CEST'), 'Pacific Time', or 'America/New_York'. Case matters. */
 const ZONE_NAME = /^\s*[(（]?\s*(?:[A-Z]{2,5}\b|(?!Local\b)[A-Z][a-z]+\s+(?:(?:Standard|Daylight|Summer)\s+)?[Tt]ime\b|[A-Z][A-Za-z_]+\/[A-Z])/;
 
+/** 'Reset time (UTC): 2026-07-24 15:00' names the zone ahead of the date. */
+const ZONE_BEFORE = /\b(?:UTC|GMT|JST|[PMCE][SD]T)\b/;
+
 /** A clock or time zone right after the parsed part that was not understood: do not guess. */
 function unreadClockFollows(rest: string, hasTime: boolean, hasZone: boolean): boolean {
   if (/^\s*(?:z|[+-]|\d|[ap]\.?m\b)/i.test(rest)) return true;
@@ -183,6 +186,7 @@ export function parseResetText(text: string, now = Date.now()): string | null {
   if (japanese) {
     const matchEnd = (japanese.index ?? 0) + japanese[0].length;
     if (unreadClockFollows(text.slice(matchEnd), japanese[5] != null, japanese[7] != null)) return null;
+    if (japanese[7] == null && ZONE_BEFORE.test(text.slice(0, japanese.index))) return null;
     const year = Number(japanese[1]);
     const month = Number(japanese[2]);
     const day = Number(japanese[3]);
@@ -201,6 +205,7 @@ export function parseResetText(text: string, now = Date.now()): string | null {
     const matchEnd = (absolute.index ?? 0) + absolute[0].length;
     // Do not silently parse a local prefix when an unsupported/invalid timezone suffix follows.
     if (unreadClockFollows(text.slice(matchEnd), absolute[5] != null, absolute[10] != null)) return null;
+    if (absolute[10] == null && ZONE_BEFORE.test(text.slice(0, absolute.index))) return null;
     const year = Number(absolute[1]);
     const month = Number(absolute[2]);
     const day = Number(absolute[3]);

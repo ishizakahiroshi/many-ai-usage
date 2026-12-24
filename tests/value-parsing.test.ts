@@ -148,6 +148,13 @@ describe('reset times on a 12-hour clock', () => {
     expect(parseResetText('Resets 2026-07-24 (UTC)', now)).toBeNull();
   });
 
+  it('keeps the page text when the zone is named ahead of the date', () => {
+    expect(parseResetText('Reset time (UTC): 2026-07-24 15:00', now)).toBeNull();
+    expect(parseResetText('リセット日時(JST): 2026/07/24 15:00', now)).toBeNull();
+    expect(parseResetText('リセット(UTC) 2026年7月24日 15:00', now)).toBeNull();
+    expect(parseResetText('Reset time (UTC): 2026-07-24T15:00:00Z', now)).toBe('2026-07-24T15:00:00.000Z');
+  });
+
   it('still reads local times followed by ordinary words', () => {
     const local = new Date(2026, 6, 24, 15, 0).toISOString();
     for (const rest of ['(5 days left)', 'local time', '(local time)', 'Upgrade for more', '.']) {
