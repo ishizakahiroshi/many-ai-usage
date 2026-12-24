@@ -4,7 +4,7 @@ import { extractValue } from '../src/content/teach/extract';
 import { readTaught } from '../src/content/teach/read';
 import { isResetLabelText, parseResetText } from '../src/content/teach/reset';
 import { isPickerActive, isPickerPaused, makeMetric, startPicker, stopPicker } from '../src/content/teach/picker';
-import type { ProviderConfig } from '../src/shared/schema';
+import { safeParseSnapshot, type ProviderConfig } from '../src/shared/schema';
 
 function pickerShadow(): ShadowRoot | null | undefined {
   const shell = document.querySelector<HTMLElement>('[data-many-ai-usage-picker]');
@@ -719,6 +719,44 @@ describe('teach-mode pure functions', () => {
     } finally {
       document.removeEventListener('click', swallowClick, true);
     }
+  });
+
+  it('keeps the click of a selection away from the page while the save is still pending', async () => {
+    document.body.innerHTML = '<a id="weekly" href="#plans">62% remaining</a>';
+    const link = document.querySelector<HTMLAnchorElement>('#weekly')!;
+    mockHitTarget(() => link);
+    let reply: (value: unknown) => void = () => undefined;
+    // A sleeping service worker answers later than the click that follows the pointerdown.
+    const sendMessage = vi.fn(() => new Promise((resolve) => { reply = resolve; }));
+    (globalThis as { chrome?: unknown }).chrome = { runtime: { sendMessage } };
+    const followed = vi.fn();
+    link.addEventListener('click', followed);
+    startPicker('fixture:pending-save');
+    const at = { bubbles: true, composed: true, cancelable: true, clientX: 10, clientY: 10, button: 0 };
+    link.dispatchEvent(new MouseEvent('pointerdown', at));
+    link.dispatchEvent(new MouseEvent('pointerup', at));
+    const click = new MouseEvent('click', at);
+    link.dispatchEvent(click);
+    expect(sendMessage).toHaveBeenCalledTimes(1);
+    expect(click.defaultPrevented).toBe(true);
+    expect(followed).not.toHaveBeenCalled();
+    reply({ saved: true, metrics: [] });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+
+  it('keeps the readable values when many long labels could not be read', () => {
+    document.body.innerHTML = '<p id="weekly">62% remaining</p>';
+    const metric = (id: string, label: string, selector: string): ProviderConfig['metrics'][number] => ({
+      metricId: id, label, kind: 'percent', unit: 'percent', interpretation: 'remaining_percent', enabled: true, valueAnchor: { selectors: [selector], textFingerprint: 'ffffffff' },
+    });
+    const provider: ProviderConfig = {
+      schema: 'many-ai-usage.provider.v1', id: 'fixture:many', displayName: 'Synthetic AI', url: 'https://example.test/usage', urlMatch: [], mode: 'taught', displayEnabled: true, refreshIntervalMinutes: 15,
+      metrics: [metric('weekly', 'Weekly', '#weekly'), ...Array.from({ length: 40 }, (_, index) => metric(`gone-${index}`, `Missing ${index} ${'x'.repeat(68)}`, `#gone-${index}`))],
+      createdAt: '2026-07-16T00:00:00.000Z', updatedAt: '2026-07-16T00:00:00.000Z', order: 0,
+    };
+    const stored = safeParseSnapshot(readTaught(document, provider));
+    expect(stored?.metrics.find((item) => item.id === 'weekly')?.remaining).toBe(62);
+    expect(stored?.warningReason).toMatch(/^Re-teach needed for: .* and \d+ more\./);
   });
 
   it('shows a status hint when the hit element has no usage number', async () => {

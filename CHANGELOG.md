@@ -24,6 +24,8 @@ All notable changes to this project will be documented in this file.
 - Saving provider settings no longer hides a reported read problem, and a provider switched to **Page tile** stops showing old values.
 - Overwriting a provider from a starter pack with a different page drops the values read from the previous page.
 - Firefox: saving a provider and **Track** ask for host access again; the request used to be made too late for Firefox to accept it.
+- While a taught value is being saved, the click no longer reaches the page, where it could follow a link and close the teach panel.
+- Readable values are kept when many other metrics on the page could not be read, and an unknown unit is no longer printed as "custom".
 
 ## [0.1.0] - 2026-07-14
 

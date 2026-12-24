@@ -19,8 +19,9 @@ export function formatMetric(metric: NormalizedMetric): string {
     const value = remainingPercent(metric);
     return value == null ? '—' : `${Math.round(value)}%`;
   }
-  if (metric.remaining != null) return `${metric.remaining.toLocaleString()} ${metric.unit}`;
-  if (metric.used != null && metric.total != null) return `${metric.used.toLocaleString()} / ${metric.total.toLocaleString()} ${metric.unit}`;
+  const unit = metric.unit === 'custom' ? '' : ` ${metric.unit}`;
+  if (metric.remaining != null) return `${metric.remaining.toLocaleString()}${unit}`;
+  if (metric.used != null && metric.total != null) return `${metric.used.toLocaleString()} / ${metric.total.toLocaleString()}${unit}`;
   return '—';
 }
 

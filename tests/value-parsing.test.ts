@@ -159,4 +159,9 @@ describe('remaining percent for count units', () => {
   it('keeps the count display for count units', () => {
     expect(formatMetric(metric({ used: 450, total: 500 }))).toBe('450 / 500 requests');
   });
+
+  it('does not print the internal name of an unknown unit', () => {
+    expect(formatMetric(metric({ unit: 'custom', remaining: 12 }))).toBe('12');
+    expect(formatMetric(metric({ unit: 'custom', used: 12, total: 50 }))).toBe('12 / 50');
+  });
 });
