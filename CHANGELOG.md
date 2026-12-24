@@ -26,6 +26,7 @@ All notable changes to this project will be documented in this file.
 - Firefox: saving a provider and **Track** ask for host access again; the request used to be made too late for Firefox to accept it.
 - While a taught value is being saved, the click no longer reaches the page, where it could follow a link and close the teach panel.
 - Readable values are kept when many other metrics on the page could not be read, and an unknown unit is no longer printed as "custom".
+- The popup and settings page declare their display language, so screen readers use the right voice for Japanese.
 
 ## [0.1.0] - 2026-07-14
 

@@ -182,6 +182,8 @@
   "popup.emptyOpenPage": "登録済みの usage ページを開いてください。",
   "popup.needsAttention": "▼ 要対応 · {count}",
   "popup.noUsageCaptured": "利用値がありません",
+  "popup.providerList": "利用状況の一覧",
+  "popup.lowestRemaining": "残りが最も少ない",
   "popup.refresh": "今すぐ更新",
   "popup.refreshAll": "↻ 全体を更新",
   "popup.refreshingAll": "更新中…",

@@ -69,6 +69,15 @@ describe('popup issue card for a refresh that did not read the page', () => {
   });
 });
 
+describe('popup page', () => {
+  it('declares the display language, so a screen reader does not read Japanese as English', async () => {
+    document.documentElement.lang = '';
+    await openIssueCard();
+    expect(document.documentElement.lang).toBe('en');
+    expect(document.querySelector('.provider-list')?.getAttribute('aria-label')).toBe('popup.providerList');
+  });
+});
+
 describe('popup track button', () => {
   it('asks for host access while the click is still being handled', async () => {
     // Firefox refuses permissions.request after the first await of a click handler.

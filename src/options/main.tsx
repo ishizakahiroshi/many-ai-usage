@@ -151,6 +151,7 @@ function OptionsApp() {
     void initI18n().then((i18n) => {
       setT(() => i18n.t);
       setLocale(i18n.locale);
+      document.documentElement.lang = i18n.locale;
       setCatalog(i18n.catalog);
       obsLog('options.i18n', { locale: i18n.locale });
     }).catch((error: unknown) => {

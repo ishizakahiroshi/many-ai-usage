@@ -99,7 +99,7 @@ function MiniMetric({ metric, lowest, t }: { metric: NormalizedMetric; lowest: b
   return (
     <div class={`mini-metric ${lowest ? 'lowest' : ''}`} title={metric.evidence.value}>
       <div class="mini-topline">
-        {lowest && <span class="lowest-mark" aria-label="lowest remaining">▶</span>}
+        {lowest && <span class="lowest-mark" aria-label={t('popup.lowestRemaining')}>▶</span>}
         <span class="window-label">{metric.window.label}</span>
         <strong>{formatMetric(metric)}</strong>
       </div>
@@ -327,6 +327,7 @@ function PopupApp() {
       .then((i18n) => {
         setT(() => i18n.t);
         setLocale(i18n.locale);
+        document.documentElement.lang = i18n.locale;
         setCatalog(i18n.catalog);
       })
       .catch(() => setT(() => (key: string) => key));
@@ -446,7 +447,7 @@ function PopupApp() {
           <button type="button" class="header-action-button" onClick={() => openOptions()}>⚙ {t('common.options')}</button>
         </div>
       </header>
-      <section class="provider-list" aria-label="Usage providers">
+      <section class="provider-list" aria-label={t('popup.providerList')}>
         {normal.length === 0 && (
           <div class="empty-state">
             <strong>{dashboard.providers.length === 0 ? t('popup.noProviders') : t('popup.nothingCaptured')}</strong>

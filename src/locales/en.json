@@ -182,6 +182,8 @@
   "popup.emptyOpenPage": "Open a registered usage page to begin.",
   "popup.needsAttention": "▼ Needs attention · {count}",
   "popup.noUsageCaptured": "No usage captured",
+  "popup.providerList": "Usage providers",
+  "popup.lowestRemaining": "Lowest remaining",
   "popup.refresh": "Refresh now",
   "popup.refreshAll": "↻ Refresh all",
   "popup.refreshingAll": "Refreshing…",
