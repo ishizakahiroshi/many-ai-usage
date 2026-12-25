@@ -2,11 +2,14 @@ import type { RuntimeMessage, PickerMode, ProviderContext } from '../shared/mess
 import { hashAccountKey } from '../shared/account';
 import { tabCookieStoreId, tabCreateProperties } from '../shared/containers';
 import {
+  HEADLINE_FALLBACK_SIGNAL,
+  HEADLINE_FALLBACK_WARNING,
   isStale,
   makeRuntimeState,
   NEEDS_TEACHING_FAILURE_THRESHOLD,
   PROVIDER_COLLECTION_MAX_LENGTH,
   PROVIDER_ID_MAX_LENGTH,
+  failedSinceCapture,
   safeParseAccountAnchor,
   safeParseAnchor,
   safeParseProvider,
@@ -70,6 +73,8 @@ type TeachSession = {
   pickerMode: PickerMode;
   /** True when teach opened a fresh tab — close it on Done/Cancel. False when reusing the user's tab. */
   closeTabOnExit: boolean;
+  /** Fix tracking: Done replaces every taught metric instead of adding to them. */
+  replaceMetrics: boolean;
   metrics: TaughtMetric[];
   liveReads: Record<string, LiveMetricRead>;
   /** Teaching only the account identity is a complete session — Done must not require a metric. */
@@ -136,6 +141,7 @@ function restoredTeachSession(value: unknown): TeachSession | null {
     metricId: typeof raw.metricId === 'string' ? raw.metricId : undefined,
     pickerMode: raw.pickerMode as PickerMode,
     closeTabOnExit: raw.closeTabOnExit,
+    replaceMetrics: raw.replaceMetrics === true,
     metrics: metrics as TaughtMetric[],
     liveReads,
     accountSaved: raw.accountSaved,
@@ -215,7 +221,8 @@ async function updateFromSnapshot(providerId: string, snapshot: import('../share
   // usage sheet unmounts / navigates away and returns metrics:[]. Never wipe a good snapshot.
   const incomingEmpty = snapshot.metrics.length === 0;
   const previousHasData = (previous?.metrics.length ?? 0) > 0;
-  if (incomingEmpty && previousHasData) {
+  // A provider switched to a page tile has no values to protect: its tile replaces them.
+  if (incomingEmpty && previousHasData && provider.mode === 'taught') {
     const consecutiveFailures = (state.consecutiveFailures ?? 0) + 1;
     const status = consecutiveFailures >= NEEDS_TEACHING_FAILURE_THRESHOLD ? 'needs_teaching' as const : 'warning' as const;
     diagLog('bg.snapshot.keep-previous', {
@@ -281,9 +288,10 @@ async function updateFailure(providerId: string, reason: string, expectedRequest
   const provider = await getProvider(providerId);
   const state = await getRuntimeState(providerId);
   const now = new Date().toISOString();
-  const taughtFailure = provider?.mode === 'taught';
-  const consecutiveFailures = taughtFailure ? (state.consecutiveFailures ?? 0) + 1 : state.consecutiveFailures ?? 0;
-  const status = taughtFailure && consecutiveFailures >= NEEDS_TEACHING_FAILURE_THRESHOLD ? 'needs_teaching' as const : 'error' as const;
+  if (!provider) return;
+  // The page was not read here (signed out, other account, timeout, closed tab), so this says
+  // nothing about the taught anchors: only updateFromSnapshot counts towards needs_teaching.
+  const status = state.status === 'needs_teaching' ? state.status : 'error' as const;
   if (expectedRequestId && pendingRefreshes.get(providerId)?.requestId !== expectedRequestId) return;
   await setRuntimeState({
     ...state,
@@ -292,7 +300,6 @@ async function updateFailure(providerId: string, reason: string, expectedRequest
     status,
     errorLabel: reason,
     pageBinding: 'stale',
-    consecutiveFailures,
   });
 }
 
@@ -383,7 +390,7 @@ async function waitForTabComplete(tabId: number, timeoutMs = 12_000): Promise<ch
 async function ensureTabOnProviderUsage(provider: ProviderConfig, tabId: number, background = false): Promise<boolean> {
   try {
     let tab = await chrome.tabs.get(tabId);
-    if (isOnProviderUsageEntry(provider, tab.url)) {
+    if (isUsageViewOpen(provider, tab.url)) {
       await delay(350);
       return true;
     }
@@ -437,7 +444,10 @@ async function injectCapture(
       if (!isOnProviderUsageEntry(provider, tab.url)) return false;
     }
     // Re-executing content.js creates a new isolate that used to delete the open picker host.
-    if (!(await ensureContentScript(tabId))) return false;
+    if (!(await ensureContentScript(tabId))) {
+      if (force) throw new Error('This page could not be read. Check that it loads in the browser, then refresh.');
+      return false;
+    }
     if (force) {
       await delay(250);
       // Pin the capture: without providerId a refresh of the second account on a shared URL
@@ -504,6 +514,7 @@ async function activatePickerOnTab(
     metricId: pending.metricId,
     pickerMode: pending.pickerMode,
     closeTabOnExit: pending.closeTabOnExit,
+    replaceMetrics: pending.replaceMetrics,
     metrics: [],
     liveReads: {},
     accountSaved: false,
@@ -565,11 +576,16 @@ async function handleProviderTabReady(tabId: number, currentUrl: string, cookieS
 }
 
 async function findMatchingTab(provider: ProviderConfig): Promise<chrome.tabs.Tab | null> {
-  const tabs = await chrome.tabs.query({});
-  return tabs.find((tab) => tab.id != null
+  const matching = (await chrome.tabs.query({})).filter((tab) => tab.id != null
     && tab.url
     && matchesProviderUrl(provider, tab.url)
-    && matchesProviderContainer(provider, tab)) ?? null;
+    && matchesProviderContainer(provider, tab));
+  // urlMatch can cover the whole site. Take the tab that already shows the usage page, so an
+  // explicit refresh does not navigate a chat tab away while the usage page is open next to it.
+  return matching.find((tab) => isUsageViewOpen(provider, tab.url))
+    ?? matching.find((tab) => isOnProviderUsageEntry(provider, tab.url))
+    ?? matching[0]
+    ?? null;
 }
 
 async function refreshProvider(providerId: string, background = false): Promise<{
@@ -580,8 +596,13 @@ async function refreshProvider(providerId: string, background = false): Promise<
 }> {
   const provider = await getProvider(providerId);
   if (!provider) return { started: false };
+  if (!(await hasPermission(provider))) {
+    // Access can be withdrawn in the browser's own settings; nothing would ever answer the refresh.
+    await refreshStateForPermission(provider);
+    return { started: false };
+  }
   const tab = await findMatchingTab(provider);
-  const existingIsUsageEntry = tab?.id != null && isOnProviderUsageEntry(provider, tab.url);
+  const existingIsUsageEntry = tab?.id != null && isUsageViewOpen(provider, tab.url);
   // A popup-triggered refresh is automatic.  It must not repurpose a user's ordinary chat
   // tab simply because its broad urlMatch happens to include the provider's host.
   if (tab?.id != null && (existingIsUsageEntry || !background)) {
@@ -619,7 +640,11 @@ async function refreshDashboard(): Promise<{ refreshed: number; skipped: number;
       delay(15_000).then(() => false),
     ]);
     if (!completed) {
-      await updateFailure(provider.id, 'Timed out while refreshing usage data.', started.requestId);
+      const landed = started.tabId == null ? null : await chrome.tabs.get(started.tabId).catch(() => null);
+      const reason = landed?.url && !isOnProviderUsageEntry(provider, landed.url)
+        ? 'The usage page did not open. Sign in to the service in this browser, then refresh.'
+        : 'Timed out while refreshing usage data.';
+      await updateFailure(provider.id, reason, started.requestId);
       finishRefresh(provider.id, started.requestId, started.tabId);
       return 'timed_out' as const;
     }
@@ -650,11 +675,22 @@ function isOnProviderUsageEntry(provider: ProviderConfig, currentUrl: string | u
   }
 }
 
+/**
+ * True when the usage view itself is showing. Some services open it from the URL hash
+ * (`/new#settings/usage`), where the same path without the hash is an ordinary new chat.
+ */
+function isUsageViewOpen(provider: ProviderConfig, currentUrl: string | undefined): boolean {
+  if (!currentUrl || !isOnProviderUsageEntry(provider, currentUrl)) return false;
+  const wantHash = new URL(provider.url).hash;
+  return !wantHash || wantHash === new URL(currentUrl).hash;
+}
+
 export async function startPicker(
   providerId: string,
   metricId?: string,
   sender?: chrome.runtime.MessageSender,
   pickerMode: PickerMode = 'metrics',
+  replaceMetrics = false,
 ): Promise<{ started: boolean; tabId?: number; reason?: string }> {
   const provider = await getProvider(providerId);
   if (!provider) return { started: false, reason: 'provider_missing' };
@@ -671,6 +707,7 @@ export async function startPicker(
       returnTabId: active?.id !== tabId ? active?.id : undefined,
       pickerMode,
       closeTabOnExit,
+      replaceMetrics,
     });
   };
 
@@ -708,7 +745,7 @@ export async function startPicker(
   if (existing?.id != null) {
     const tabId = existing.id;
     arm(tabId, false);
-    const onUsageEntry = isOnProviderUsageEntry(provider, existing.url);
+    const onUsageEntry = isUsageViewOpen(provider, existing.url);
     try {
       if (!onUsageEntry) {
         // Navigate to the registered usage URL so the sheet/modal is visible for teaching.
@@ -774,7 +811,8 @@ function exactFingerprint(value: string): string {
 async function distinctMetricId(metric: TaughtMetric, session: TeachSession, providerId: string): Promise<TaughtMetric> {
   if (session.metricId === metric.metricId) return metric;
   const provider = await getProvider(providerId);
-  const known = [...session.metrics, ...(provider?.metrics ?? [])];
+  // Metrics that Done replaces do not take an id away from the new ones.
+  const known = [...session.metrics, ...(session.replaceMetrics ? [] : provider?.metrics ?? [])];
   const key = elementKey(metric);
   const suffix = `-${exactFingerprint(`${metric.label}:${key}`)}`;
   const distinct = { ...metric, metricId: `${metric.metricId.slice(0, PROVIDER_ID_MAX_LENGTH - suffix.length)}${suffix}` };
@@ -983,7 +1021,7 @@ async function saveCompletedTeach(tabId: number, session: TeachSession): Promise
   if (!provider) return false;
   // Account-only teach is already persisted by SAVE_ACCOUNT_ANCHOR — let Done return.
   if (session.metrics.length === 0) return session.accountSaved;
-  const metrics = [...provider.metrics];
+  const metrics = session.replaceMetrics ? [] : [...provider.metrics];
   for (const staged of session.metrics) {
     // Merge by metricId only. Matching on label silently overwrote an older metric
     // when two taught values happened to share a display name (e.g. multi-column
@@ -997,6 +1035,11 @@ async function saveCompletedTeach(tabId: number, session: TeachSession): Promise
   const nextProvider = { ...provider, mode: 'taught' as const, metrics, updatedAt: now };
   // A provider that would fail the schema is not written; report the failure instead of saved:true.
   if (!(await upsertProvider(nextProvider))) return false;
+  if (session.replaceMetrics) {
+    // The values and problems on record belong to the metrics that were just replaced.
+    await clearSnapshot(provider.id);
+    await setRuntimeState(makeRuntimeState(provider.id));
+  }
   // Persist values observed at click time so the dashboard is not empty when re-query fails on SPA pages.
   const sessionSnapshot = snapshotFromLiveReads(nextProvider, session, now);
   if (sessionSnapshot) {
@@ -1033,9 +1076,7 @@ async function requestPermission(providerId: string): Promise<{ granted: boolean
   if (!provider) return { granted: false };
   try {
     const granted = await chrome.permissions.request({ origins: [originPattern(provider.url)] });
-    const snapshot = await getSnapshot(providerId);
-    const state = await getRuntimeState(providerId);
-    await setRuntimeState({ ...state, status: granted ? (snapshot ? 'ok' : 'never_seen') : 'needs_permission', errorLabel: granted ? null : 'Host permission was denied.' });
+    await syncPermission(providerId, granted);
     return { granted };
   } catch (error) {
     await updateFailure(providerId, error instanceof Error ? error.message : 'Permission request failed');
@@ -1046,6 +1087,9 @@ async function requestPermission(providerId: string): Promise<{ granted: boolean
 async function syncPermission(providerId: string, granted: boolean): Promise<void> {
   const snapshot = await getSnapshot(providerId);
   const state = await getRuntimeState(providerId);
+  // Having access resolves only a missing-access state. A reported read problem must survive an
+  // ordinary Save, or old values would be shown as "ok".
+  if (granted && state.status !== 'needs_permission') return;
   await setRuntimeState({
     ...state,
     status: granted ? (snapshot ? 'ok' : 'never_seen') : 'needs_permission',
@@ -1083,7 +1127,10 @@ export async function handleMessage(rawMessage: RuntimeMessage | unknown, sender
       const providers = dashboard.providers.map((provider) => {
         const snapshot = dashboard.snapshots[provider.id];
         const state = dashboard.runtimeStates[provider.id];
-        if (snapshot && state.status !== 'needs_teaching' && isStale(snapshot, provider)) {
+        // These need the user's action; "stale" would hide the button or the reason for it.
+        const needsAction = state.status === 'needs_teaching' || state.status === 'needs_permission'
+          || (state.status === 'error' && failedSinceCapture(snapshot, state));
+        if (snapshot && !needsAction && isStale(snapshot, provider)) {
           return [provider.id, { ...state, stale: true, status: 'stale' as const }] as const;
         }
         return [provider.id, state] as const;
@@ -1153,6 +1200,13 @@ export async function handleMessage(rawMessage: RuntimeMessage | unknown, sender
       if (!currentRefreshAccepts(message.providerId, requestId, sender?.tab?.id)) {
         return { ok: false, error: 'stale_capture_result' };
       }
+      if (!requestId && snapshot.source === 'user_taught' && snapshot.metrics.length === 0) {
+        // An automatic read on the same path without the usage view (e.g. a new chat) finds
+        // nothing by design; it is not a failed read of the taught values.
+        const provider = await getProvider(message.providerId);
+        const tabUrl = sender?.tab?.url;
+        if (provider && isOnProviderUsageEntry(provider, tabUrl) && !isUsageViewOpen(provider, tabUrl)) return { ok: true };
+      }
       await updateFromSnapshot(message.providerId, snapshot);
       finishRefresh(message.providerId, requestId, sender?.tab?.id);
       return { ok: true };
@@ -1199,7 +1253,11 @@ export async function handleMessage(rawMessage: RuntimeMessage | unknown, sender
       }
       const previous = await getProvider(provider.id);
       if (!(await upsertProvider(provider))) return { saved: false, error: 'invalid_provider' };
-      if (previous && previous.url !== provider.url) await clearSnapshot(provider.id);
+      // Values and problems of another page, or of taught values that are no longer read, do not apply.
+      if (previous && (previous.url !== provider.url || (previous.mode === 'taught' && provider.mode !== 'taught'))) {
+        await clearSnapshot(provider.id);
+        await setRuntimeState(makeRuntimeState(provider.id));
+      }
       if (message.permissionGranted) await syncPermission(provider.id, true);
       else await setRuntimeState({ ...makeRuntimeState(provider.id, 'needs_permission'), errorLabel: 'Host permission is required to read this page.' });
       return { saved: true };
@@ -1232,7 +1290,7 @@ export async function handleMessage(rawMessage: RuntimeMessage | unknown, sender
       return { reordered: true };
     }
     case 'START_PICKER':
-      return startPicker(message.providerId, message.metricId, sender, message.pickerMode);
+      return startPicker(message.providerId, message.metricId, sender, message.pickerMode, message.replaceMetrics === true);
     case 'SAVE_METRIC': {
       // Page-derived anchors must fit the stored schema, or Done would write a provider that the
       // next read drops (and the next write then erases).
@@ -1249,6 +1307,7 @@ export async function handleMessage(rawMessage: RuntimeMessage | unknown, sender
           returnTabId: undefined,
           pickerMode: 'metrics',
           closeTabOnExit: false,
+          replaceMetrics: false,
           metrics: [],
           liveReads: {},
           accountSaved: false,
@@ -1324,35 +1383,32 @@ export async function handleMessage(rawMessage: RuntimeMessage | unknown, sender
       if (!provider) return { removed: false };
       const metrics = provider.metrics.filter((metric) => metric.metricId !== message.metricId);
       if (metrics.length === provider.metrics.length) return { removed: false };
-      if (!(await upsertProvider({ ...provider, metrics, updatedAt: new Date().toISOString() }))) return { removed: false };
-      await clearSnapshot(provider.id);
+      // Without a taught value left there is nothing to read, so the provider is a page tile again.
+      const mode = metrics.length === 0 && provider.mode === 'taught' ? 'auto' as const : provider.mode;
+      if (!(await upsertProvider({ ...provider, mode, metrics, updatedAt: new Date().toISOString() }))) return { removed: false };
+      const snapshot = await getSnapshot(provider.id);
       const state = await getRuntimeState(provider.id);
-      await setRuntimeState({ ...state, status: 'never_seen', errorLabel: null });
+      const values = snapshot?.metrics.filter((metric) => metric.id !== message.metricId) ?? [];
+      if (!snapshot || values.length === 0) {
+        await clearSnapshot(provider.id);
+        await setRuntimeState({ ...state, status: 'never_seen', errorLabel: null, consecutiveFailures: 0 });
+        return { removed: true };
+      }
+      // Keep the other values. When the deleted metric was the only unread one, its warning goes too.
+      const allRead = metrics.every((metric) => !metric.enabled || !metric.valueAnchor || values.some((value) => value.id === metric.metricId));
+      // A page total standing in for a taught value still has to say so.
+      const usesFallback = values.some((value) => value.evidence.semanticSignals.includes(HEADLINE_FALLBACK_SIGNAL));
+      const status = usesFallback ? 'warning' as const : 'ok' as const;
+      const warningReason = usesFallback ? HEADLINE_FALLBACK_WARNING : null;
+      await setSnapshot({
+        ...snapshot,
+        metrics: values,
+        ...(allRead ? { status, warningReason, lastFailureReason: null } : {}),
+      });
+      if (allRead && (state.status === 'warning' || state.status === 'needs_teaching')) {
+        await setRuntimeState({ ...state, status, errorLabel: warningReason, consecutiveFailures: 0 });
+      }
       return { removed: true };
-    }
-    case 'RESET_TEACH': {
-      const provider = await getProvider(message.providerId);
-      if (!provider) return { reset: false };
-      // Drop broken taught anchors so the next Track starts clean (user is stuck on "Grok Build not read").
-      const resetWritten = await upsertProvider({
-        ...provider,
-        metrics: [],
-        mode: 'auto',
-        updatedAt: new Date().toISOString(),
-      });
-      if (!resetWritten) return { reset: false };
-      await clearSnapshot(provider.id);
-      const state = await getRuntimeState(provider.id);
-      await setRuntimeState({
-        ...state,
-        status: 'never_seen',
-        errorLabel: null,
-        consecutiveFailures: 0,
-        stale: false,
-        confidence: 'none',
-      });
-      obsLog('bg.teach.reset', { providerId: provider.id });
-      return { reset: true };
     }
     case 'DONE_TEACH': {
       const staged = await stagedSession(message, sender);

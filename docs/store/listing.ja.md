@@ -14,7 +14,7 @@ many-ai-usage は、登録した利用状況ページからユーザーが選ん
 
 主な機能:
 
-- 初期状態は空。必要な場合だけ Try samples で starter provider 7件（4件は review 済み taught metric 付き）を取得
+- 初期状態は空。必要な場合だけ「スターターを取り込む」で starter provider 7件（4件は review 済み taught metric 付き）を取得
 - 専用の新規タブで picker を開き、複数の利用値を 1 セッションで連続登録
 - metric 名の変更・個別削除と、近くのリセット表示の自動関連付け
 - selector と fingerprint によるページ改訂時の再探索
@@ -31,7 +31,7 @@ many-ai-usage は、登録した利用状況ページからユーザーが選ん
 
 - `storage`: 設定、教えた selector、ローカルスナップショットを保存
 - `tabs` / `scripting`: 登録ページを見つけ、ページ内のローカル読み取り処理を実行
-- GitHub raw への固定 host access: Try samples の確認後だけ、公開 starter 設定とサンプル文字アイコンを取得
+- GitHub raw への固定 host access:「スターターを取り込む」の確認後だけ、公開 starter 設定とサンプル文字アイコンを取得
 - optional host access: ユーザーが許可した登録済み利用状況ページだけを読み取り
 
 カテゴリ候補: Productivity
@@ -39,7 +39,7 @@ many-ai-usage は、登録した利用状況ページからユーザーが選ん
 ## スクリーンショット案
 
 - `screenshot-dashboard.png`: 2 件の登録済みプロバイダーの利用値が並ぶ dashboard
-- `screenshot-picker.png`: Track this element のハイライトと候補値ツールチップ
+- `screenshot-picker.png`: Track this element の強調表示と候補値の吹き出し
 - `screenshot-settings.png`: Re-teach needed カードと options の taught metric 一覧
 
 画像は `docs/store/design_teach-mode-store-screens_2026-07-14.html` から生成した合成データのスクリーンショットです。実サービスの画面、ロゴ、アカウント情報は含みません。

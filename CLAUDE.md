@@ -6,9 +6,9 @@ fresh public clone でも有効な内容に保つこと。 -->
 
 ## プロジェクト概要
 
-**many-ai-usage** — 複数の AI サービスのサブスクリプション使用量（レート上限・残枠）を 1 画面のダッシュボードで一覧表示するブラウザ拡張（Manifest V3・Chrome / Firefox ハイブリッド）。ユーザーは各サービスにブラウザでログインし、usage ページを登録して表示値を teach するか、review 済み starter 設定を明示的に取り込む。
+**many-ai-usage** — 複数の AI サービスのサブスクリプション使用量（レート上限・残枠）を 1 画面のダッシュボードで一覧表示するブラウザ拡張（Manifest V3・Chrome と Firefox の両対応）。ユーザーは各サービスにブラウザでログインし、usage ページを登録して表示値を teach するか、review 済み starter 設定を明示的に取り込む。
 
-プロバイダ定義は bundle へ自動 seed せず、初期状態は 0 件。ユーザーが **Try samples** を明示実行した場合だけ、このリポジトリの `main/resources/starter.json` から 7 provider の公開設定を取得する。現行 pack は 4 provider に review 済み taught metric（selector / fingerprint）、残り 3 provider にページタイル設定を含み、実行コードや利用者データは含まない。取得の主経路は**ユーザーが要素を 1 回クリックして教える teach-mode**（CSS selector + DOM fingerprint を保存し、後続訪問で再読取）で、Auto のまま teach していない provider は**タイルとして表示**する。旧ローカルヒューリスティック解析（%・progress 要素・リセット日時。日英中対応）は runtime から除外し、合成 fixture の regression reference / tests-only としてのみ保持する。解析はブラウザ内のみで行い、ページ HTML を外部 AI に送らない。独自サーバーは持たず、認証情報も usage データもすべてブラウザ内で完結する。
+プロバイダ定義は bundle へ自動 seed せず、初期状態は 0 件。ユーザーが **Import starter pack（スターターを取り込む）** を明示実行した場合だけ、このリポジトリの `main/resources/starter.json` から 7 provider の公開設定を取得する。現行 pack は 4 provider に review 済み taught metric（selector / fingerprint）、残り 3 provider にページタイル設定を含み、実行コードや利用者データは含まない。取得の主経路は**ユーザーが要素を 1 回クリックして教える teach-mode**（CSS selector + DOM fingerprint を保存し、後続訪問で再読取）で、Auto のまま teach していない provider は**タイルとして表示**する。旧ローカルヒューリスティック解析（%・progress 要素・リセット日時。日英中対応）は runtime から除外し、合成 fixture の regression reference / tests-only としてのみ保持する。解析はブラウザ内のみで行い、ページ HTML を外部 AI に送らない。独自サーバーは持たず、認証情報も usage データもすべてブラウザ内で完結する。
 
 starter は公開ページ変更へ extension 再配布なしで追従するため live `main` を意図的に使う。固定 owner の HTTPS host、schema / byte size、provider origin と urlMatch の同一 origin を import 時に検証する。更新は `resources/starter.json` の公開合成設定として review し、不具合時は該当変更を revert する。無断で実在利用者由来の文字列を追加しない。
 
@@ -26,7 +26,7 @@ starter は公開ページ変更へ extension 再配布なしで追従するた�
 
 | レイヤ | 採用 |
 |------|------|
-| 拡張形式 | WebExtension Manifest V3（Chrome / Firefox ハイブリッド） |
+| 拡張形式 | WebExtension Manifest V3（Chrome と Firefox の両対応） |
 | 配布 | Chrome ウェブストア + Firefox AMO（正典: GitHub） |
 | 言語 / UI | TypeScript / Preact |
 | ビルド | esbuild |
@@ -61,7 +61,7 @@ starter は公開ページ変更へ extension 再配布なしで追従するた�
 - scanner: doxguard と gitleaks（手動実行: `node scripts/secrets-scan.dual.mjs --native-only --staged`。`DOXGUARD_PACKAGE_ROOT` で導入済みの doxguard を指す）
 - layer 2: pre-commit hook（`.githooks/` 方式。有効化: `scripts/install-hooks.ps1` または `.sh`）
 - layer 3: `.github/workflows/secrets-scan.yml`（branch / PR の tracked file を doxguard で検査し、別 job で gitleaks が走る）
-- layer 4: `.github/workflows/release.yml` が tag build 前に `--all-tracked --block` を再実行する。作者環境の外部 release 手順が KB watchlist 付き scan を追加する場合があるが、それは public clone の保証には含めない
+- layer 4: `.github/workflows/release.yml` が tag build 前に `node scripts/secrets-scan.dual.mjs --native-only --all-tracked` を再実行する。作者環境の外部 release 手順が KB watchlist 付き scan を追加する場合があるが、それは public clone の保証には含めない
 - env: 監視語リスト（watchlist）は公開しない。未設定の環境（公開 CI を含む）では構造パターンのみで継続する
 - 参照実装・設計詳細: `worklog-bridge` リポの `docs/local/secrets-scan-design/`（gitignored・公開しない）
 

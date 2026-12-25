@@ -80,6 +80,8 @@ function timezoneDate(
 ): Date | null {
   if (!validDateParts(year, month, day, hour, minute, second) || millisecond < 0 || millisecond > 999) return null;
   let normalizedSuffix = suffix.toUpperCase();
+  if (normalizedSuffix === 'UTC' || normalizedSuffix === 'GMT') normalizedSuffix = 'Z';
+  if (normalizedSuffix === 'JST') normalizedSuffix = '+09:00';
   if (normalizedSuffix !== 'Z') {
     const offset = normalizedSuffix.match(/^([+-])(\d{2}):?(\d{2})$/);
     if (!offset) return null;
@@ -93,6 +95,32 @@ function timezoneDate(
   const timestamp = `${year}-${pad(month)}-${pad(day)}T${pad(hour)}:${pad(minute)}:${pad(second)}.${String(millisecond).padStart(3, '0')}${normalizedSuffix}`;
   const millis = Date.parse(timestamp);
   return Number.isFinite(millis) ? new Date(millis) : null;
+}
+
+/** Hour on a 24-hour clock, or -1 (rejected by validDateParts) when '21:15 PM' makes no sense. */
+function hourOfDay(hour: number, meridiem: string | undefined): number {
+  if (!meridiem) return hour;
+  if (hour > 12) return -1;
+  return (hour % 12) + (/^(?:p|午後)/i.test(meridiem) ? 12 : 0);
+}
+
+/** The zones that are read, optionally in brackets. 'GMT+9' is not GMT, so a following sign excludes it. */
+const ZONE_SUFFIX = '(?:\\s*[(（]?\\s*(z\\b|[+-]\\d{2}:?\\d{2}|(?:UTC|GMT|JST)\\b(?!\\s*[+-]))\\s*[)）]?)?';
+const JAPANESE_DATE = new RegExp(`(\\d{4})\\s*年\\s*(\\d{1,2})\\s*月\\s*(\\d{1,2})\\s*日(?:\\s*(午前|午後)?\\s*(\\d{1,2})\\s*[:：]\\s*(\\d{2})${ZONE_SUFFIX})?`, 'i');
+const ABSOLUTE_DATE = new RegExp(`(\\d{4})[/.\\-](\\d{1,2})[/.\\-](\\d{1,2})(?:[ T](午前|午後)?\\s*(\\d{1,2}):([0-9]{2})(?::([0-9]{2})(?:\\.([0-9]{1,3}))?)?(?:\\s*([ap])\\.?m\\b\\.?)?${ZONE_SUFFIX})?`, 'i');
+/** Zones that are recognized but not converted, whether or not a clock precedes them. */
+const OTHER_ZONE = /^\s*[(（]?\s*(?:(?:UTC|GMT|JST|[PMCE][SD]T)\b|[+-]\d)/i;
+/** After a clock: any abbreviation ('BST', 'CEST'), 'Pacific Time', or 'America/New_York'. Case matters. */
+const ZONE_NAME = /^\s*[(（]?\s*(?:[A-Z]{2,5}\b|(?!Local\b)[A-Z][a-z]+\s+(?:(?:Standard|Daylight|Summer)\s+)?[Tt]ime\b|[A-Z][A-Za-z_]+\/[A-Z])/;
+
+/** 'Reset time (UTC): 2026-07-24 15:00' names the zone ahead of the date. */
+const ZONE_BEFORE = /\b(?:UTC|GMT|JST|[PMCE][SD]T)\b/;
+
+/** A clock or time zone right after the parsed part that was not understood: do not guess. */
+function unreadClockFollows(rest: string, hasTime: boolean, hasZone: boolean): boolean {
+  if (/^\s*(?:z|[+-]|\d|[ap]\.?m\b)/i.test(rest)) return true;
+  if (!hasZone && (OTHER_ZONE.test(rest) || (hasTime && ZONE_NAME.test(rest)))) return true;
+  return !hasTime && /^.{0,12}?\d{1,2}\s*(?:[:：]\s*\d{2}|時)/.test(rest);
 }
 
 function plausibleResetIso(value: Date | null, now: number): string | null {
@@ -154,16 +182,17 @@ function relativeParts(text: string): Array<[number, string]> | null {
 export function parseResetText(text: string, now = Date.now()): string | null {
   if (!hasResetIntent(text)) return null;
   // Grok usage sheet:「2026年7月24日 9:15 にリセット」
-  const japanese = text.match(/(\d{4})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日(?:\s*(\d{1,2})\s*[:：]\s*(\d{2})(?:\s*([zZ]|[+-]\d{2}:?\d{2}))?)?/);
+  const japanese = text.match(JAPANESE_DATE);
   if (japanese) {
     const matchEnd = (japanese.index ?? 0) + japanese[0].length;
-    if (/^\s*(?:[zZ]|[+-]|\d)/.test(text.slice(matchEnd))) return null;
+    if (unreadClockFollows(text.slice(matchEnd), japanese[5] != null, japanese[7] != null)) return null;
+    if (japanese[7] == null && ZONE_BEFORE.test(text.slice(0, japanese.index))) return null;
     const year = Number(japanese[1]);
     const month = Number(japanese[2]);
     const day = Number(japanese[3]);
-    const hour = Number(japanese[4] ?? 0);
-    const minute = Number(japanese[5] ?? 0);
-    const suffix = japanese[6];
+    const hour = hourOfDay(Number(japanese[5] ?? 0), japanese[4]);
+    const minute = Number(japanese[6] ?? 0);
+    const suffix = japanese[7];
     return plausibleResetIso(
       suffix
         ? timezoneDate(year, month, day, hour, minute, 0, 0, suffix)
@@ -171,19 +200,20 @@ export function parseResetText(text: string, now = Date.now()): string | null {
       now,
     );
   }
-  const absolute = text.match(/(\d{4})[\/.\-](\d{1,2})[\/.\-](\d{1,2})(?:[ T](\d{1,2}):([0-9]{2})(?::([0-9]{2})(?:\.([0-9]{1,3}))?)?(?:\s*([zZ]|[+-]\d{2}:?\d{2}))?)?/);
+  const absolute = text.match(ABSOLUTE_DATE);
   if (absolute) {
     const matchEnd = (absolute.index ?? 0) + absolute[0].length;
     // Do not silently parse a local prefix when an unsupported/invalid timezone suffix follows.
-    if (/^\s*(?:[zZ]|[+-]|\d)/.test(text.slice(matchEnd))) return null;
+    if (unreadClockFollows(text.slice(matchEnd), absolute[5] != null, absolute[10] != null)) return null;
+    if (absolute[10] == null && ZONE_BEFORE.test(text.slice(0, absolute.index))) return null;
     const year = Number(absolute[1]);
     const month = Number(absolute[2]);
     const day = Number(absolute[3]);
-    const hour = Number(absolute[4] ?? 0);
-    const minute = Number(absolute[5] ?? 0);
-    const second = Number(absolute[6] ?? 0);
-    const millisecond = Number((absolute[7] ?? '0').padEnd(3, '0'));
-    const suffix = absolute[8];
+    const hour = hourOfDay(Number(absolute[5] ?? 0), absolute[4] ?? absolute[9]);
+    const minute = Number(absolute[6] ?? 0);
+    const second = Number(absolute[7] ?? 0);
+    const millisecond = Number((absolute[8] ?? '0').padEnd(3, '0'));
+    const suffix = absolute[10];
     const value = suffix
       ? timezoneDate(year, month, day, hour, minute, second, millisecond, suffix)
       : localDate(year, month, day, hour, minute, second, millisecond);

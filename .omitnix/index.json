@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "generated": {
-    "commit": "0a05191e3d50157fd2c53cd89f95006ec9413ee2",
+    "commit": "d2c43b29e30d4e5e8f8742153e6a2d95e817fed7",
     "dirty": true,
     "tool": "omitnix 0.1.4",
     "partial": false,
@@ -138,8 +138,8 @@
     "discovery_note": ""
   },
   "coverage": {
-    "discovered": 134,
-    "analyzed": 74,
+    "discovered": 135,
+    "analyzed": 75,
     "unresolved": 2,
     "unknown": 1,
     "unclaimed": 57,
@@ -2475,6 +2475,36 @@
     },
     {
       "path": "tests/open-options.test.ts",
+      "adapter": "tsjs",
+      "status": "analyzed",
+      "fields": {
+        "summary": {
+          "state": "none_observed",
+          "value": null
+        },
+        "authentication": {
+          "state": "not_configured"
+        },
+        "authorization": {
+          "state": "not_configured"
+        },
+        "reads": {
+          "state": "none_observed",
+          "value": []
+        },
+        "writes": {
+          "state": "none_observed",
+          "value": []
+        },
+        "screen_to_api": {
+          "state": "none_observed",
+          "value": []
+        }
+      },
+      "unresolved": []
+    },
+    {
+      "path": "tests/options-page.test.ts",
       "adapter": "tsjs",
       "status": "analyzed",
       "fields": {

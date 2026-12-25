@@ -10,13 +10,19 @@ many-ai-usage is a Manifest V3 Chrome/Firefox extension that shows visible AI su
 - The extension performs read-only page capture. It does not submit forms, send chats, or change provider settings.
 - Host access is requested per registered usage-page origin.
 - The extension starts with zero providers and makes no provider-page requests on first run.
-- Only when the user confirms **Try samples** does the extension fetch the public starter configuration from the documented GitHub raw URL. It may contain reviewed taught selectors/fingerprints and sample letter-badge icon URLs, but never captured user data.
+- Only when the user confirms **Import starter pack** does the extension fetch the public starter configuration from the documented GitHub raw URL. It may contain reviewed taught selectors/fingerprints and sample letter-badge icon URLs, but never captured user data.
 
 ## Getting started
 
 1. Open the options page.
-2. Choose **Try samples ▸** to fetch seven starter providers (four include reviewed taught metrics), or add your own usage page.
-3. Open a registered page and use **Track this element** to teach the exact visible value.
+2. Choose **Import starter pack ▸** to fetch seven starter providers (four include reviewed taught metrics), or add your own usage page.
+3. Select a provider, press **Allow access**, and sign in to that service in the same browser.
+4. If a value is not read, use **＋ Track this element** in the provider's settings. It opens the
+   usage page; click the exact visible value there, then **Done and return**.
+
+Values are read when you open a registered usage page or press a refresh button (**↻ Refresh all** in the popup).
+Nothing is refreshed on a timer: **Shown as stale after** in a provider's settings only decides when a value is shown as stale
+(once twice that time has passed).
 
 The starter pack is data, not executable code:
 

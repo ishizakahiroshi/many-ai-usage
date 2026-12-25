@@ -19,8 +19,9 @@ export function formatMetric(metric: NormalizedMetric): string {
     const value = remainingPercent(metric);
     return value == null ? '—' : `${Math.round(value)}%`;
   }
-  if (metric.remaining != null) return `${metric.remaining.toLocaleString()} ${metric.unit}`;
-  if (metric.used != null && metric.total != null) return `${metric.used.toLocaleString()} / ${metric.total.toLocaleString()} ${metric.unit}`;
+  const unit = metric.unit === 'custom' ? '' : ` ${metric.unit}`;
+  if (metric.remaining != null) return `${metric.remaining.toLocaleString()}${unit}`;
+  if (metric.used != null && metric.total != null) return `${metric.used.toLocaleString()} / ${metric.total.toLocaleString()}${unit}`;
   return '—';
 }
 
@@ -54,6 +55,6 @@ export function resetLabel(metric: NormalizedMetric, t?: TranslateFn): string {
     const when = new Date(metric.resetAt).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
     return t ? t('format.resetAt', { when }) : `reset ${when}`;
   }
-  if (metric.resetLabel) return metric.resetLabel.replace(/\s+/g, ' ').slice(0, 24);
+  if (metric.resetLabel) return metric.resetLabel.replace(/\s+/g, ' ');
   return t ? t('format.resetUnknown') : 'reset unknown';
 }

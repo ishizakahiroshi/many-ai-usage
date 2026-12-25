@@ -465,11 +465,20 @@ export function safeParseRuntimeState(value: unknown): ProviderRuntimeState | nu
   return result.success ? result.output : null;
 }
 
+/** Marks a value that is the page total standing in for a taught value that was not found. */
+export const HEADLINE_FALLBACK_SIGNAL = 'headline-fallback';
+export const HEADLINE_FALLBACK_WARNING = 'Used page total as a temporary fallback. Delete broken tracks and teach the big total for a clean setup.';
+
 export function isStale(snapshot: NormalizedSnapshot | null, provider: ProviderConfig, now = Date.now()): boolean {
   if (!snapshot) return false;
   const capturedAt = Date.parse(snapshot.capturedAt);
   if (!Number.isFinite(capturedAt)) return true;
   return now - capturedAt >= provider.refreshIntervalMinutes * 2 * 60_000;
+}
+
+/** True when the last attempt failed after the stored values were read. */
+export function failedSinceCapture(snapshot: NormalizedSnapshot | null, state: ProviderRuntimeState): boolean {
+  return snapshot != null && state.lastFailureAt != null && Date.parse(state.lastFailureAt) > Date.parse(snapshot.capturedAt);
 }
 
 export function makeRuntimeState(providerId: string, status: RuntimeStatus = 'never_seen'): ProviderRuntimeState {

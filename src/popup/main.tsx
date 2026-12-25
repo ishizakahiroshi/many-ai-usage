@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'preact/hooks';
 import type { DashboardResponse } from '../shared/messages';
 import { ageLabel, formatMetric, remainingPercent, resetLabel, statusLabel } from '../shared/format';
-import type { NormalizedMetric, ProviderConfig, ProviderRuntimeState } from '../shared/schema';
+import { failedSinceCapture, type NormalizedMetric, type ProviderConfig, type ProviderRuntimeState } from '../shared/schema';
 import {
   initI18n,
   listLocales,
@@ -96,15 +96,16 @@ async function allowAccess(provider: ProviderConfig, reload: () => void): Promis
 
 function MiniMetric({ metric, lowest, t }: { metric: NormalizedMetric; lowest: boolean; t: TranslateFn }) {
   const value = remainingPercent(metric);
+  const reset = resetLabel(metric, t);
   return (
     <div class={`mini-metric ${lowest ? 'lowest' : ''}`} title={metric.evidence.value}>
       <div class="mini-topline">
-        {lowest && <span class="lowest-mark" aria-label="lowest remaining">▶</span>}
+        {lowest && <span class="lowest-mark" aria-label={t('popup.lowestRemaining')}>▶</span>}
         <span class="window-label">{metric.window.label}</span>
         <strong>{formatMetric(metric)}</strong>
       </div>
       <div class="mini-bar" aria-hidden="true"><span class={`bar-fill ${level(metric)}`} style={{ width: `${Math.max(0, Math.min(100, value ?? 0))}%` }} /></div>
-      <div class="reset-label">{resetLabel(metric, t)}</div>
+      <div class="reset-label" title={reset}>{reset}</div>
     </div>
   );
 }
@@ -125,6 +126,8 @@ function ProviderRow({ provider, rowLabel, snapshot, state, reload, t, dragging,
   const [expanded, setExpanded] = useState(false);
   const lowest = useMemo(() => lowestMetric(snapshot?.metrics ?? []), [snapshot]);
   const metrics = snapshot?.metrics ?? [];
+  // The values are still the last ones read; say why the refresh after them did not work.
+  const problem = failedSinceCapture(snapshot, state) ? state.errorLabel : null;
   return (
     <article
       class={`provider-row ${expanded ? 'expanded' : ''} ${dragging ? 'dragging' : ''}`}
@@ -168,6 +171,7 @@ function ProviderRow({ provider, rowLabel, snapshot, state, reload, t, dragging,
         <button class="icon-button" onClick={() => refresh(provider.id, reload)} title={t('popup.refresh')} aria-label={t('popup.refreshAria', { name: provider.displayName })}>↻</button>
         <button class="icon-button" onClick={() => setExpanded((value) => !value)} title={t('popup.details')} aria-expanded={expanded} aria-label={t('popup.detailsAria', { name: provider.displayName })}>{expanded ? '▴' : '▾'}</button>
       </div>
+      {problem && <p class="row-problem">{t('popup.refreshFailed')} {problem}</p>}
       {expanded && (
         <div class="row-details">
           <span>{t('popup.confidence', { value: state.confidence })}</span>
@@ -196,7 +200,8 @@ function IssueCard({ provider, snapshot, state, reload, t }: {
   const needsTeaching = state.status === 'needs_teaching';
   // Snapshot may say "Re-teach needed for: …" while runtime status is still warning — the status
   // only flips after NEEDS_TEACHING_FAILURE_THRESHOLD consecutive failures (shared/schema.ts).
-  const reteachMessage = snapshot?.warningReason ?? snapshot?.lastFailureReason ?? state.errorLabel ?? '';
+  // errorLabel belongs to the last attempt; the snapshot can be older than a refresh that failed.
+  const reteachMessage = state.errorLabel ?? snapshot?.warningReason ?? snapshot?.lastFailureReason ?? '';
   const reteachMentioned = /re-teach|reteach|教え直/i.test(reteachMessage);
   const taughtMetrics = provider.metrics.filter((metric) => metric.enabled && metric.valueAnchor);
   // Must offer a teach entry whenever the UI tells the user to re-teach — Warning alone used to hide the button.
@@ -227,8 +232,8 @@ function IssueCard({ provider, snapshot, state, reload, t }: {
   const ensurePermission = async (): Promise<boolean> => {
     try {
       const origin = originPattern(provider.url);
-      const allowed = await chrome.permissions.contains({ origins: [origin] });
-      if (allowed) return true;
+      // First call of the click on purpose: Firefox refuses a request made after an await. It does
+      // not prompt when access is already granted.
       const granted = await chrome.permissions.request({ origins: [origin] });
       await sendMessage({ type: 'SYNC_PERMISSION', providerId: provider.id, granted });
       if (!granted) {
@@ -241,20 +246,17 @@ function IssueCard({ provider, snapshot, state, reload, t }: {
     }
   };
 
-  const startTeach = (metricId?: string, options?: { resetFirst?: boolean }) => {
+  const startTeach = (metricId?: string, replaceMetrics = false) => {
     setTeachError('');
     setTeachBusy(true);
     void (async () => {
       try {
         if (!(await ensurePermission())) return;
-        if (options?.resetFirst) {
-          await sendMessage({ type: 'RESET_TEACH', providerId: provider.id });
-        }
         const result = await sendMessage<{ started?: boolean; reason?: string }>({
           type: 'START_PICKER',
           providerId: provider.id,
-          // After reset, always start a fresh multi-metric teach (no broken metric id).
-          metricId: options?.resetFirst ? undefined : metricId,
+          metricId,
+          replaceMetrics,
         });
         if (!result?.started) {
           setTeachError(teachFailMessage(t, result?.reason));
@@ -286,7 +288,7 @@ function IssueCard({ provider, snapshot, state, reload, t }: {
           <button
             class="primary-action"
             disabled={teachBusy}
-            onClick={() => startTeach(undefined, { resetFirst: true })}
+            onClick={() => startTeach(undefined, true)}
             title={t('popup.fixTrackingTitle')}
           >
             {t('popup.fixTracking')}
@@ -301,7 +303,7 @@ function IssueCard({ provider, snapshot, state, reload, t }: {
           : null}
         {showTrack && <button class="primary-action" disabled={teachBusy} onClick={() => startTeach()}>{t('popup.track')}</button>}
         <button onClick={() => void sendMessage({ type: 'OPEN_PROVIDER', providerId: provider.id })}>{t('popup.open')}</button>
-        <button onClick={() => refresh(provider.id, reload)}>{tile ? t('popup.reparse') : t('popup.capture')}</button>
+        {state.status !== 'needs_permission' && <button onClick={() => refresh(provider.id, reload)}>{tile ? t('popup.reparse') : t('popup.capture')}</button>}
         {/* No delete here: it drops taught values and account marks with no undo, so it lives only in options behind a confirm. */}
         {state.status === 'needs_permission' && <button onClick={() => openOptions(provider.id)}>{t('popup.settings')}</button>}
       </div>
@@ -326,6 +328,7 @@ function PopupApp() {
       .then((i18n) => {
         setT(() => i18n.t);
         setLocale(i18n.locale);
+        document.documentElement.lang = i18n.locale;
         setCatalog(i18n.catalog);
       })
       .catch(() => setT(() => (key: string) => key));
@@ -402,7 +405,7 @@ function PopupApp() {
   const normal = dashboard.providers.filter((provider) => {
     const state = dashboard.runtimeStates[provider.id];
     const snapshot = dashboard.snapshots[provider.id];
-    return state?.status === 'ok' || state?.status === 'warning' || state?.status === 'stale' ? Boolean(snapshot?.metrics.length) : false;
+    return ['ok', 'warning', 'stale', 'error'].includes(state?.status) && Boolean(snapshot?.metrics.length);
   });
   const issues = dashboard.providers.filter((provider) => !normal.some((item) => item.id === provider.id));
   const localeOptions = catalog ? listLocales(catalog) : [{ code: locale, label: locale }];
@@ -445,7 +448,7 @@ function PopupApp() {
           <button type="button" class="header-action-button" onClick={() => openOptions()}>⚙ {t('common.options')}</button>
         </div>
       </header>
-      <section class="provider-list" aria-label="Usage providers">
+      <section class="provider-list" aria-label={t('popup.providerList')}>
         {normal.length === 0 && (
           <div class="empty-state">
             <strong>{dashboard.providers.length === 0 ? t('popup.noProviders') : t('popup.nothingCaptured')}</strong>

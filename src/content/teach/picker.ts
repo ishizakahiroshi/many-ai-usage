@@ -406,7 +406,7 @@ function unitKind(unit: MetricUnit): MetricKind {
 function cleanLabel(value: string): string {
   return value
     .replace(/(?:\b(?:reset|resets|renew|renews)\b|リセット|更新|下次).*$/i, '')
-    .replace(/\$?\s*-?\d+(?:[,.]\d+)?(?:\s*\/\s*\$?\s*-?\d+(?:[,.]\d+)?)?\s*%?/g, ' ')
+    .replace(/\$?\s*-?\d+(?:[,.]\d+)*(?:\s*\/\s*\$?\s*-?\d+(?:[,.]\d+)*)?\s*%?/g, ' ')
     .replace(/\b(?:requests?|credits?|tokens?|sessions?|remaining|left|used)\b|リクエスト|クレジット|トークン|セッション|残り|使用/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
@@ -1329,7 +1329,20 @@ function shouldIgnoreSelectEvent(event: Event): boolean {
   return false;
 }
 
+/**
+ * A selection is still being saved: the rest of its gesture (or an impatient second click) must
+ * not reach the page, where it could follow a link and take the picker away with it.
+ */
+function swallowWhileSaving(event: Event): boolean {
+  if (!pickerHost || !saving || pickerPaused || isPanelEvent(event)) return false;
+  event.preventDefault();
+  event.stopPropagation();
+  event.stopImmediatePropagation();
+  return true;
+}
+
 function onPointerDown(event: PointerEvent): void {
+  if (swallowWhileSaving(event)) return;
   if (pickerPaused || shouldIgnoreSelectEvent(event)) return;
   // Primary path: many SPAs (incl. ChatGPT/Codex) consume pointerdown and never emit click.
   if (event.button != null && event.button !== 0) return;
@@ -1341,6 +1354,7 @@ function onPointerDown(event: PointerEvent): void {
 
 /** Some SPAs swallow pointerdown but still deliver pointerup / click. */
 function onPointerUp(event: PointerEvent): void {
+  if (swallowWhileSaving(event)) return;
   if (!pickerHost || saving || !activeProviderId || pickerPaused || isPanelEvent(event)) return;
   if (event.button != null && event.button !== 0) return;
   if (isDuplicateSelectGesture(event.clientX, event.clientY)) return;
@@ -1355,6 +1369,7 @@ function onPointerUp(event: PointerEvent): void {
 }
 
 function onClick(event: MouseEvent): void {
+  if (swallowWhileSaving(event)) return;
   if (!pickerHost || saving || !activeProviderId || pickerPaused || isPanelEvent(event)) return;
   // Fallback when pointerdown did not run (keyboard activation, older engines).
   if (isDuplicateSelectGesture(event.clientX, event.clientY)) {

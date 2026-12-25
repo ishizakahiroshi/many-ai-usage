@@ -417,6 +417,250 @@ describe('background continuous teach sessions', () => {
     expect(sendTabMessage).not.toHaveBeenCalledWith(5, expect.objectContaining({ type: 'CAPTURE_NOW' }));
   }, 15_000);
 
+  function capturedSnapshot(metricIds: string[], capturedAt = new Date().toISOString()) {
+    return {
+      providerId: 'fixture:continuous',
+      displayName: 'Synthetic AI',
+      capturedAt,
+      source: 'user_taught' as const,
+      status: 'ok' as const,
+      metrics: metricIds.map((id) => ({
+        id,
+        label: id,
+        kind: 'percent' as const,
+        unit: 'percent' as const,
+        window: { id, label: id },
+        used: null,
+        remaining: 40,
+        total: 100,
+        resetAt: null,
+        resetLabel: null,
+        confidence: 'taught' as const,
+        evidence: { value: '40%', label: id, reset: null, semanticSignals: [] as string[] },
+      })),
+      warningReason: null,
+      lastFailureReason: null,
+    };
+  }
+
+  function storedState(status: string, extra: Record<string, unknown> = {}) {
+    return {
+      providerId: 'fixture:continuous',
+      lastAttemptAt: null,
+      lastSuccessAt: null,
+      lastFailureAt: null,
+      status,
+      stale: false,
+      confidence: 'taught',
+      evidenceSummary: [],
+      retryAfter: null,
+      pageBinding: 'bound',
+      errorLabel: null,
+      consecutiveFailures: 0,
+      ...extra,
+    };
+  }
+
+  const STATE_KEY = 'runtimeState:fixture:continuous';
+  const SNAPSHOT_KEY = 'snapshot:fixture:continuous';
+
+  it('refreshes the open usage tab even when a chat tab of the same site comes first', async () => {
+    state.providers[0] = { ...provider(), urlMatch: ['https://example.test/*'] };
+    (chrome.tabs.query as any) = vi.fn(async () => [
+      { id: 5, url: 'https://example.test/chat' },
+      { id: 6, url: 'https://example.test/usage' },
+    ]);
+    updateTab.mockClear();
+
+    const result = await background.handleMessage({ type: 'REFRESH_PROVIDER', providerId: 'fixture:continuous' });
+
+    expect(result).toMatchObject({ started: true, tabId: 6 });
+    expect(updateTab).not.toHaveBeenCalled();
+    expect(sendTabMessage).toHaveBeenCalledWith(6, expect.objectContaining({ type: 'CAPTURE_NOW' }));
+  });
+
+  describe('a usage view that is opened by the URL hash', () => {
+    const usageUrl = 'https://example.test/new#settings/usage';
+
+    beforeEach(() => {
+      state.providers[0] = {
+        ...provider(),
+        url: usageUrl,
+        urlMatch: ['https://example.test/*'],
+        mode: 'taught',
+        metrics: [metric('weekly', 'Weekly quota')],
+      };
+      state[SNAPSHOT_KEY] = capturedSnapshot(['weekly']);
+      state[STATE_KEY] = storedState('ok');
+    });
+
+    const emptyRead = (url: string) => background.handleMessage({
+      type: 'CAPTURE_RESULT',
+      providerId: 'fixture:continuous',
+      snapshot: { ...capturedSnapshot([]), status: 'no_data', warningReason: 'Re-teach needed for: Weekly quota.' },
+    }, { tab: { id: 5, url } } as chrome.runtime.MessageSender);
+
+    it('does not ask to re-teach because new chats were opened on the same path', async () => {
+      for (let visit = 0; visit < 4; visit += 1) await emptyRead('https://example.test/new');
+      expect(state[STATE_KEY]).toMatchObject({ status: 'ok', consecutiveFailures: 0 });
+      expect(state[SNAPSHOT_KEY].metrics).toHaveLength(1);
+    });
+
+    it('still counts failed reads while the usage view is open', async () => {
+      for (let visit = 0; visit < 3; visit += 1) await emptyRead(usageUrl);
+      expect(state[STATE_KEY].status).toBe('needs_teaching');
+    });
+
+    it('opens the usage view before an explicit refresh reads the page', async () => {
+      let current = 'https://example.test/new';
+      (chrome.tabs.query as any) = vi.fn(async () => [{ id: 5, url: current, status: 'complete' }]);
+      getTab.mockImplementation(async (tabId: number) => ({ id: tabId, url: current, status: 'complete' }));
+      updateTab.mockImplementation(async (_tabId: number, change: { url?: string }) => { if (change.url) current = change.url; });
+
+      await background.handleMessage({ type: 'REFRESH_PROVIDER', providerId: 'fixture:continuous' });
+
+      expect(updateTab).toHaveBeenCalledWith(5, expect.objectContaining({ url: usageUrl }));
+      expect(sendTabMessage).toHaveBeenCalledWith(5, expect.objectContaining({ type: 'CAPTURE_NOW' }));
+    }, 15_000);
+  });
+
+  it('reports lost host access instead of leaving a refresh unanswered', async () => {
+    state[SNAPSHOT_KEY] = capturedSnapshot(['weekly'], new Date(Date.now() - 60 * 60_000).toISOString());
+    state[STATE_KEY] = storedState('ok');
+    (chrome.permissions as any).contains = async () => false;
+    sendTabMessage.mockClear();
+
+    expect(await background.handleMessage({ type: 'REFRESH_PROVIDER', providerId: 'fixture:continuous' }))
+      .toEqual({ started: false });
+    expect(sendTabMessage).not.toHaveBeenCalled();
+    // The old snapshot must not turn this into an ordinary "stale" row that hides Allow access.
+    const dashboard = await background.handleMessage({ type: 'GET_DASHBOARD' }) as { runtimeStates: Record<string, { status: string }> };
+    expect(dashboard.runtimeStates['fixture:continuous'].status).toBe('needs_permission');
+  });
+
+  it('says so when the page cannot be read at all', async () => {
+    sendTabMessage.mockRejectedValue(new Error('no receiver'));
+    (chrome as any).scripting.executeScript = vi.fn(async () => { throw new Error('error page'); });
+    getTab.mockImplementation(async (tabId: number) => ({ id: tabId, url: 'https://example.test/usage', status: 'complete' }));
+
+    await background.handleMessage({ type: 'REFRESH_PROVIDER', providerId: 'fixture:continuous' });
+
+    expect(state[STATE_KEY]).toMatchObject({ status: 'error', errorLabel: expect.stringContaining('could not be read') });
+  });
+
+  it('does not ask to re-teach when the page was never read', async () => {
+    state.providers[0] = { ...provider(), mode: 'taught', metrics: [metric('weekly', 'Weekly quota')] };
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      await background.handleMessage({
+        type: 'CAPTURE_FAILURE',
+        providerId: 'fixture:continuous',
+        reason: 'This page is signed in to a different account.',
+      });
+    }
+    expect(state[STATE_KEY]).toMatchObject({ status: 'error', errorLabel: 'This page is signed in to a different account.' });
+  });
+
+  it('keeps the reason of a failed refresh visible when the stored values are old', async () => {
+    state.providers[0] = { ...provider(), mode: 'taught', metrics: [metric('weekly', 'Weekly quota')] };
+    state[SNAPSHOT_KEY] = capturedSnapshot(['weekly'], new Date(Date.now() - 60 * 60_000).toISOString());
+    state[STATE_KEY] = storedState('ok');
+    const shown = async () => (await background.handleMessage({ type: 'GET_DASHBOARD' }) as {
+      runtimeStates: Record<string, { status: string; errorLabel: string | null }>;
+    }).runtimeStates['fixture:continuous'];
+    expect((await shown()).status).toBe('stale');
+
+    await background.handleMessage({ type: 'CAPTURE_FAILURE', providerId: 'fixture:continuous', reason: 'Sign in to the service, then refresh.' });
+    // The popup lists "stale" as an ordinary row, which shows no reason.
+    expect(await shown()).toMatchObject({ status: 'error', errorLabel: 'Sign in to the service, then refresh.' });
+  });
+
+  it('tells a signed-out user to sign in when Refresh all lands on another page', async () => {
+    state.providers[0] = { ...provider(), mode: 'taught', metrics: [metric('weekly', 'Weekly quota')] };
+    (chrome.tabs.query as any) = vi.fn(async () => []);
+    getTab.mockImplementation(async (tabId: number) => ({ id: tabId, url: 'https://example.test/login', status: 'complete' }));
+    vi.useFakeTimers();
+    try {
+      const refreshing = background.handleMessage({ type: 'REFRESH_DASHBOARD' });
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(await refreshing).toEqual({ refreshed: 0, skipped: 0, timedOut: 1 });
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(state[STATE_KEY]).toMatchObject({ status: 'error', errorLabel: expect.stringContaining('Sign in') });
+    expect(removeTab).toHaveBeenCalledWith(99);
+  });
+
+  it('keeps a reported read problem when only the settings are saved', async () => {
+    state[SNAPSHOT_KEY] = capturedSnapshot(['weekly']);
+    state[STATE_KEY] = storedState('needs_teaching', { errorLabel: 'Re-teach needed for: Weekly quota.', consecutiveFailures: 3 });
+
+    await background.handleMessage({ type: 'UPSERT_PROVIDER', provider: { ...provider(), displayName: 'Renamed AI' }, permissionGranted: true });
+    expect(state[STATE_KEY]).toMatchObject({ status: 'needs_teaching', consecutiveFailures: 3 });
+
+    // A different page starts over: neither the old values nor the old problem belong to it.
+    await background.handleMessage({ type: 'UPSERT_PROVIDER', provider: { ...provider(), url: 'https://example.test/other' }, permissionGranted: true });
+    expect(state[SNAPSHOT_KEY]).toBeUndefined();
+    expect(state[STATE_KEY]).toMatchObject({ status: 'never_seen', errorLabel: null });
+  });
+
+  it('replaces taught values with the tile after the provider was switched to a page tile', async () => {
+    state.providers[0] = { ...provider(), mode: 'embed', metrics: [metric('weekly', 'Weekly quota')] };
+    state[SNAPSHOT_KEY] = capturedSnapshot(['weekly']);
+    state[STATE_KEY] = storedState('ok');
+    for (let visit = 0; visit < 3; visit += 1) {
+      await background.handleMessage({
+        type: 'CAPTURE_RESULT',
+        providerId: 'fixture:continuous',
+        snapshot: { ...capturedSnapshot([]), source: 'page_only' },
+      });
+    }
+    expect(state[SNAPSHOT_KEY]).toMatchObject({ source: 'page_only', metrics: [] });
+    expect(state[STATE_KEY].status).toBe('ok');
+  });
+
+  it('drops the old values and the re-teach notice as soon as a page tile is saved', async () => {
+    const taught = { ...provider(), mode: 'taught' as const, metrics: [metric('weekly', 'Weekly quota')] };
+    state.providers[0] = taught;
+    state[SNAPSHOT_KEY] = capturedSnapshot(['weekly']);
+    state[STATE_KEY] = storedState('needs_teaching', { errorLabel: 'Re-teach needed for: Weekly quota.', consecutiveFailures: 3 });
+
+    await background.handleMessage({ type: 'UPSERT_PROVIDER', provider: { ...taught, mode: 'embed' }, permissionGranted: true });
+    expect(state[SNAPSHOT_KEY]).toBeUndefined();
+    expect(state[STATE_KEY]).toMatchObject({ status: 'never_seen', errorLabel: null, consecutiveFailures: 0 });
+  });
+
+  it('keeps the values of the other metrics when one is deleted', async () => {
+    state.providers[0] = { ...provider(), mode: 'taught', metrics: [metric('weekly', 'Weekly quota'), metric('broken', 'Broken')] };
+    state[SNAPSHOT_KEY] = { ...capturedSnapshot(['weekly']), status: 'warning', warningReason: 'Re-teach needed for: Broken.' };
+    state[STATE_KEY] = storedState('warning', { errorLabel: 'Re-teach needed for: Broken.', consecutiveFailures: 1 });
+
+    await background.handleMessage({ type: 'REMOVE_METRIC', providerId: 'fixture:continuous', metricId: 'broken' });
+    expect(state[SNAPSHOT_KEY].metrics.map((item: { id: string }) => item.id)).toEqual(['weekly']);
+    expect(state[SNAPSHOT_KEY].warningReason).toBeNull();
+    expect(state[STATE_KEY]).toMatchObject({ status: 'ok', errorLabel: null, consecutiveFailures: 0 });
+
+    // Without any taught value left, the provider is a page tile again instead of a failing read.
+    await background.handleMessage({ type: 'REMOVE_METRIC', providerId: 'fixture:continuous', metricId: 'weekly' });
+    expect(state.providers[0]).toMatchObject({ mode: 'auto', metrics: [] });
+    expect(state[SNAPSHOT_KEY]).toBeUndefined();
+    expect(state[STATE_KEY].status).toBe('never_seen');
+  });
+
+  it('keeps saying that a remaining value is only the page total after an unread metric is deleted', async () => {
+    const snapshot = capturedSnapshot(['weekly']);
+    snapshot.metrics[0]!.evidence.semanticSignals = ['headline-fallback'];
+    const warning = 'Re-teach needed for: Broken. Used page total as a temporary fallback.';
+    state.providers[0] = { ...provider(), mode: 'taught', metrics: [metric('weekly', 'Weekly quota'), metric('broken', 'Broken')] };
+    state[SNAPSHOT_KEY] = { ...snapshot, status: 'warning', warningReason: warning, lastFailureReason: 'Unable to read: Broken.' };
+    state[STATE_KEY] = storedState('needs_teaching', { errorLabel: warning, consecutiveFailures: 3 });
+
+    await background.handleMessage({ type: 'REMOVE_METRIC', providerId: 'fixture:continuous', metricId: 'broken' });
+    expect(state[SNAPSHOT_KEY]).toMatchObject({ status: 'warning', lastFailureReason: null });
+    expect(state[SNAPSHOT_KEY].warningReason).toMatch(/^Used page total/);
+    expect(state[STATE_KEY]).toMatchObject({ status: 'warning', consecutiveFailures: 0 });
+    expect(state[STATE_KEY].errorLabel).toMatch(/^Used page total/);
+  });
+
   it('retires a refresh moved to another tab and rejects the old tab result', async () => {
     vi.spyOn(Date, 'now').mockReturnValue(123_456);
     (chrome.tabs.query as any) = vi.fn(async () => []);
@@ -794,6 +1038,75 @@ describe('background continuous teach sessions', () => {
       consecutiveFailures: 0,
     };
   }
+
+  describe('Fix tracking (teach every value again)', () => {
+    const sender = { tab: { id: 99 } } as chrome.runtime.MessageSender;
+    const old = { ...metric('weekly', 'Weekly quota'), valueAnchor: { selectors: ['#old-weekly'] } };
+    const oldValue = {
+      id: 'weekly', label: 'Weekly quota', kind: 'percent', unit: 'percent', window: { id: 'weekly', label: 'Weekly quota' },
+      used: null, remaining: 40, total: 100, resetAt: null, resetLabel: null, confidence: 'taught',
+      evidence: { value: '40%', label: 'Weekly quota', reset: null, semanticSignals: [] },
+    };
+
+    beforeEach(async () => {
+      state.providers = [{ ...provider(), mode: 'taught', metrics: [old, metric('rolling', 'Rolling quota')] }];
+      await background.handleMessage({
+        type: 'CAPTURE_RESULT',
+        providerId: 'fixture:continuous',
+        snapshot: {
+          providerId: 'fixture:continuous', displayName: 'Synthetic AI', capturedAt: '2026-07-16T00:00:00.000Z',
+          source: 'user_taught', status: 'ok', metrics: [oldValue], warningReason: null, lastFailureReason: null,
+        },
+      });
+      (chrome.tabs.query as any) = vi.fn(async () => []);
+      getTab.mockImplementation(async (tabId: number) => ({ id: tabId, url: 'https://example.test/usage', status: 'complete' }));
+    });
+
+    const start = () => background.handleMessage({ type: 'START_PICKER', providerId: 'fixture:continuous', replaceMetrics: true });
+    const dashboard = () => background.handleMessage({ type: 'GET_DASHBOARD' }) as Promise<{
+      providers: ProviderConfig[]; snapshots: Record<string, { metrics: Array<{ id: string; remaining: number }> } | null>;
+    }>;
+
+    it('keeps the settings and values until Done, also when the user cancels', async () => {
+      const before = structuredClone(state);
+      expect(await start()).toEqual({ started: true, tabId: 99 });
+      await background.handleMessage({ type: 'SAVE_METRIC', providerId: 'fixture:continuous', metric: metric('monthly', 'Monthly quota') }, sender);
+      expect(state).toEqual(before);
+      await background.handleMessage({ type: 'CANCEL_TEACH', providerId: 'fixture:continuous' }, sender);
+      expect(state).toEqual(before);
+    });
+
+    it('keeps them when the teach page cannot be opened', async () => {
+      const before = structuredClone(state);
+      createTab.mockResolvedValueOnce({});
+      expect(await start()).toEqual({ started: false, reason: 'tab_create_failed' });
+      expect(state).toEqual(before);
+    });
+
+    it('replaces every old value on Done, also after a service-worker restart', async () => {
+      await start();
+      vi.resetModules();
+      background = await import('../src/background/index');
+      await background.handleMessage({
+        type: 'SAVE_METRIC',
+        providerId: 'fixture:continuous',
+        metric: metric('weekly', 'Weekly quota'),
+        liveRead: { value: 62, used: null, remaining: 62, total: 100, unit: 'percent', evidence: '62%', semanticSignals: ['remaining'] },
+      }, sender);
+      expect(await background.handleMessage({ type: 'DONE_TEACH', providerId: 'fixture:continuous' }, sender)).toEqual({ saved: true });
+      const after = await dashboard();
+      // The same generated id is not mistaken for a second element of the old set.
+      expect(after.providers[0]!.metrics.map((item) => [item.metricId, item.valueAnchor?.selectors])).toEqual([['weekly', ['#weekly']]]);
+      expect(after.snapshots['fixture:continuous']!.metrics.map((item) => [item.id, item.remaining])).toEqual([['weekly', 62]]);
+    });
+
+    it('does not show an old value under a value that was taught again but not read', async () => {
+      await start();
+      await background.handleMessage({ type: 'SAVE_METRIC', providerId: 'fixture:continuous', metric: metric('weekly', 'Weekly quota') }, sender);
+      await background.handleMessage({ type: 'DONE_TEACH', providerId: 'fixture:continuous' }, sender);
+      expect((await dashboard()).snapshots['fixture:continuous']).toBeNull();
+    });
+  });
 
   it('keeps earlier metric values on the dashboard when Done adds one more metric', async () => {
     state.providers[0] = { ...provider(), mode: 'taught', metrics: [metric('a', 'A'), metric('b', 'B')] };

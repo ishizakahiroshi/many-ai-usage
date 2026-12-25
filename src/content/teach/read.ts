@@ -1,3 +1,4 @@
+import { HEADLINE_FALLBACK_SIGNAL, HEADLINE_FALLBACK_WARNING } from '../../shared/schema';
 import type { AnchorFingerprint, NormalizedMetric, NormalizedSnapshot, ProviderConfig, TaughtMetric } from '../../shared/schema';
 import { diagLog } from '../../shared/perf';
 import { urlForLog } from '../../shared/url';
@@ -186,18 +187,21 @@ export function readTaught(document: Document, provider: ProviderConfig, now = D
         label: displayLabel,
         reset: resetLabel,
         semanticSignals: headlineFallback
-          ? [...extracted.semanticSignals, 'headline-fallback']
+          ? [...extracted.semanticSignals, HEADLINE_FALLBACK_SIGNAL]
           : extracted.semanticSignals,
       },
     });
   }
   const capturedAt = new Date(now).toISOString();
   const warningParts: string[] = [];
+  // Bounded: a reason longer than the snapshot schema allows would discard the readable values too.
+  const missingLabels = missing.slice(0, 10).map((label) => label.slice(0, 80)).join(', ')
+    + (missing.length > 10 ? ` and ${missing.length - 10} more` : '');
   if (missing.length) {
-    warningParts.push(`Re-teach needed for: ${missing.join(', ')}. Open the registered usage URL so the values are visible on the page.`);
+    warningParts.push(`Re-teach needed for: ${missingLabels}. Open the registered usage URL so the values are visible on the page.`);
   }
   if (usedHeadlineFallback) {
-    warningParts.push('Used page total as a temporary fallback. Delete broken tracks and teach the big total for a clean setup.');
+    warningParts.push(HEADLINE_FALLBACK_WARNING);
   }
   const status = metrics.length > 0 ? (missing.length || usedHeadlineFallback ? 'warning' : 'ok') : 'no_data';
   diagLog('read.done', {
@@ -216,7 +220,7 @@ export function readTaught(document: Document, provider: ProviderConfig, now = D
     metrics,
     warningReason: warningParts.length ? warningParts.join(' ') : null,
     lastFailureReason: metrics.length > 0 && missing.length
-      ? `Unable to read: ${missing.join(', ')}. Open the usage sheet first (registered URL), then Refresh.`
+      ? `Unable to read: ${missingLabels}. Open the usage sheet first (registered URL), then Refresh.`
       : null,
   };
 }

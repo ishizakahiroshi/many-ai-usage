@@ -108,6 +108,7 @@ button:hover { border-color: #9ca3af; background: #f9fafb; }
 .bar-fill { display: block; height: 100%; border-radius: inherit; }
 .bar-fill.ok { background: var(--ok); }.bar-fill.warn { background: var(--warn); }.bar-fill.bad { background: var(--bad); }.bar-fill.neutral { background: #9ca3af; }
 .reset-label { overflow: hidden; color: var(--muted); font-size: 9px; text-overflow: ellipsis; white-space: nowrap; }
+.row-problem { margin: 0; padding: 0 4px 8px 21px; color: var(--warn); font-size: 11px; overflow-wrap: anywhere; }
 .icon-button { width: 28px; height: 28px; padding: 0; border: 0; background: transparent; color: var(--muted); font-size: 17px; }
 .empty-value { color: var(--muted); font-size: 12px; }
 .row-details { display: flex; flex-wrap: wrap; gap: 6px 12px; padding: 2px 0 12px 105px; color: var(--muted); font-size: 11px; }

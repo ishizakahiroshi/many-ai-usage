@@ -1,3 +1,4 @@
+import { isFirefox } from './containers';
 import type { ProviderConfig } from './schema';
 
 export function urlWithoutHash(value: string): string {
@@ -12,7 +13,8 @@ export function urlWithoutHash(value: string): string {
 
 export function originPattern(value: string): string {
   const url = new URL(value);
-  return `${url.protocol}//${url.host}/*`;
+  // Firefox rejects a match pattern with a port (bug 1362809); without one it covers every port.
+  return `${url.protocol}//${isFirefox() ? url.hostname : url.host}/*`;
 }
 
 export function sameOriginAndPath(left: string, right: string): boolean {
@@ -77,12 +79,4 @@ export function matchesProviderUrl(provider: ProviderConfig, currentUrl: string)
     /* ignore invalid URLs */
   }
   return false;
-}
-
-export function originChanged(previous: string, next: string): boolean {
-  try {
-    return new URL(previous).origin !== new URL(next).origin;
-  } catch {
-    return previous !== next;
-  }
 }

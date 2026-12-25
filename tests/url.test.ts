@@ -1,12 +1,23 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { ProviderConfig } from '../src/shared/schema';
-import { matchesProviderUrl, matchesUrlPattern, sameOriginAndPath, urlForLog } from '../src/shared/url';
+import { matchesProviderUrl, matchesUrlPattern, originPattern, sameOriginAndPath, urlForLog } from '../src/shared/url';
 
 describe('registered URL matching', () => {
   it('removes credentials, query, and fragment from diagnostic URLs', () => {
     expect(urlForLog('https://person:secret@example.com/usage?token=fixture-secret#account'))
       .toBe('https://example.com/usage');
     expect(urlForLog('not a URL')).toBe('');
+  });
+
+  it('leaves the port out of the access request in Firefox, which rejects it', () => {
+    expect(originPattern('http://localhost:8080/usage')).toBe('http://localhost:8080/*');
+    vi.stubGlobal('browser', { runtime: { getBrowserInfo: () => undefined } });
+    try {
+      expect(originPattern('http://localhost:8080/usage')).toBe('http://localhost/*');
+      expect(originPattern('https://example.com/usage')).toBe('https://example.com/*');
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('ignores hash routes while keeping origin and path', () => {

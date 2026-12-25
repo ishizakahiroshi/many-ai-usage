@@ -10,7 +10,7 @@ instead of rewriting it each release.
 | `storage` | Store provider settings and captured snapshots in the browser only |
 | `tabs` | Find the tab that already shows a registered usage page, and open one when the user refreshes |
 | `scripting` | Inject the local reader into a registered usage page the user granted access to |
-| Host access to `https://raw.githubusercontent.com/ishizakahiroshi/*` | Fetch the public starter configuration and sample letter-badge icons, and only after the user confirms **Try samples** |
+| Host access to `https://raw.githubusercontent.com/ishizakahiroshi/*` | Fetch the public starter configuration and sample letter-badge icons, and only after the user confirms **Import starter pack** |
 
 ## Optional permissions
 
