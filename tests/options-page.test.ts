@@ -91,4 +91,16 @@ describe('settings page', () => {
     press(metrics, t('common.delete'));
     await vi.waitFor(() => expect(sent('REMOVE_METRIC')).toEqual([{ type: 'REMOVE_METRIC', providerId: 'fabrikam', metricId: 'weekly' }]));
   });
+
+  it('does not present the stale guide as an automatic refresh', async () => {
+    const page = await openOptions();
+    const input = page.querySelector<HTMLInputElement>('input[type="number"]')!;
+    expect(input.closest('label')!.textContent).toBe('Shown as stale after (guide, minutes)');
+    const help = document.getElementById(input.getAttribute('aria-describedby')!)!;
+    // Values turn stale after twice the number, see isStale.
+    expect(help.textContent).toBe('Values are not refreshed automatically. Once twice this time (30 minutes) has passed since a value was read, it is shown as stale.');
+    input.value = '20';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    await vi.waitFor(() => expect(help.textContent).toContain('(40 minutes)'));
+  });
 });

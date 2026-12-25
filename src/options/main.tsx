@@ -701,9 +701,10 @@ function OptionsApp() {
                 </div>
               </div>
               <div class="form-grid">
-                <label>{t('options.refreshInterval')}<input type="number" min="3" max="240" value={draft.refreshIntervalMinutes} onInput={(event) => updateDraft('refreshIntervalMinutes', Number(event.currentTarget.value))} /></label>
+                <label>{t('options.refreshInterval')}<input type="number" min="3" max="240" aria-describedby="stale-guide-help" value={draft.refreshIntervalMinutes} onInput={(event) => updateDraft('refreshIntervalMinutes', Number(event.currentTarget.value))} /></label>
                 <label>{t('options.mode')}<select value={draft.mode} onChange={(event) => updateDraft('mode', event.currentTarget.value as ProviderMode)}><option value="auto">{t('options.modeAuto')}</option><option value="taught">{t('options.modeTaught')}</option><option value="embed">{t('options.modeEmbed')}</option></select></label>
               </div>
+              <p class="help-text" id="stale-guide-help">{t('options.refreshIntervalHelp', { n: draft.refreshIntervalMinutes * 2 })}</p>
               {selectedProvider && <div class="teach-panel"><div><strong>{t('options.teachTitle')}</strong><p class="help-text">{t('options.teachHelp')}</p></div><div class="teach-panel-actions"><button class="primary-button" onClick={() => void trackSelected()}>{t('options.trackElement')}</button>{selectedProvider.metrics.length > 0 && <button class="primary-button" onClick={() => void trackSelected(undefined, 'metrics', true)}>{t('options.fixTracking')}</button>}</div></div>}
               {/* Firefox only. A Chrome profile holds one session per site, so two accounts can
                   never both be current — the second entry could only ever show a stale value.

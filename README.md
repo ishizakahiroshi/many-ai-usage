@@ -21,7 +21,8 @@ many-ai-usage is a Manifest V3 Chrome/Firefox extension that shows visible AI su
    usage page; click the exact visible value there, then **Done and return**.
 
 Values are read when you open a registered usage page or press a refresh button (**↻ Refresh all** in the popup).
-Nothing is refreshed on a timer: the **Refresh interval** only decides when a value is shown as stale.
+Nothing is refreshed on a timer: **Shown as stale after** in a provider's settings only decides when a value is shown as stale
+(once twice that time has passed).
 
 The starter pack is data, not executable code:
 
