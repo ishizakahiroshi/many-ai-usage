@@ -198,6 +198,7 @@
   "popup.lastUpdated": "{value}",
   "popup.accountCount": "{n} アカウント",
   "popup.unnamedAccount": "アカウント {n}",
+  "popup.refreshFailed": "更新できませんでした:",
   "popup.openPage": "↗ ページを開く",
   "popup.settings": "⚙ 設定",
   "popup.permissionNeeded": "許可が必要",

@@ -21,6 +21,7 @@ All notable changes to this project will be documented in this file.
 - Reset times written with AM/PM, 午前/午後, UTC, or JST are no longer shown hours off; a clock in another time zone, or with the zone named ahead of the date, keeps the page's own text, with the full text on hover.
 - Refresh uses the tab that already shows the usage page instead of navigating another tab of the same site, and opens usage views that depend on the URL hash.
 - Being signed out, signed in to another account, or opening an ordinary new chat no longer leads to "Re-teach needed"; the popup says what to do instead.
+- When a refresh fails, the popup keeps the last values that were read and says below them why the refresh did not work.
 - A provider whose host access was withdrawn shows **Allow access** again instead of an old value that never refreshes.
 - Deleting one tracked metric keeps the values of the others, and deleting the last one turns the provider back into a page tile.
 - Saving provider settings no longer hides a reported read problem, and a provider switched to **Page tile** stops showing old values.

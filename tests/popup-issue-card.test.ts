@@ -67,21 +67,43 @@ describe('popup issue card for a refresh that did not read the page', () => {
     const card = await openIssueCard();
     expect(card.querySelector('p')?.textContent).toBe('Sign in first');
   });
+});
 
-  it('shows the reason instead of an ordinary row while older values are still stored', async () => {
-    const value = {
-      id: 'weekly', label: 'Weekly', kind: 'percent', unit: 'percent', window: { id: 'weekly', label: 'Weekly' },
-      used: null, remaining: 40, total: 100, resetAt: null, resetLabel: null, confidence: 'taught',
-      evidence: { value: '40%', label: 'Weekly', reset: null, semanticSignals: [] },
-    };
+describe('popup row of a provider whose last refresh failed', () => {
+  const value = {
+    id: 'weekly', label: 'Weekly', kind: 'percent', unit: 'percent', window: { id: 'weekly', label: 'Weekly' },
+    used: null, remaining: 40, total: 100, resetAt: null, resetLabel: null, confidence: 'taught',
+    evidence: { value: '40%', label: 'Weekly', reset: null, semanticSignals: [] },
+  };
+  const row = async (state: Record<string, unknown>) => {
     sendMessage.mockImplementation(async (message: { type: string }) => (message.type === 'GET_DASHBOARD' ? {
       ...dashboard,
       snapshots: { fabrikam: { capturedAt: '2026-07-16T00:00:00.000Z', metrics: [value], warningReason: null, lastFailureReason: null } },
-      runtimeStates: { fabrikam: { status: 'error', confidence: 'taught', errorLabel: 'Sign in first' } },
+      runtimeStates: { fabrikam: { confidence: 'taught', lastFailureAt: null, ...state } },
     } : undefined));
-    const card = await openIssueCard();
-    expect(card.querySelector('p')?.textContent).toBe('Sign in first');
-    expect(document.querySelector('.provider-row')).toBeNull();
+    await import('../src/popup/main');
+    return vi.waitFor(() => {
+      const found = document.querySelector<HTMLElement>('.provider-row');
+      if (!found) throw new Error('row not rendered yet');
+      return found;
+    });
+  };
+
+  it('keeps the last value and says why the refresh failed', async () => {
+    const found = await row({ status: 'error', errorLabel: 'Sign in first', lastFailureAt: '2026-07-16T01:00:00.000Z' });
+    expect(found.querySelector('.mini-metric strong')?.textContent).toBe('40%');
+    expect(found.querySelector('.row-problem')?.textContent).toBe('popup.refreshFailed Sign in first');
+    expect(document.querySelector('.issues-toggle')).toBeNull();
+  });
+
+  it('also when the page opened but the taught value was not on it', async () => {
+    const found = await row({ status: 'stale', errorLabel: 'Open the usage page', lastFailureAt: '2026-07-16T01:00:00.000Z' });
+    expect(found.querySelector('.row-problem')?.textContent).toContain('Open the usage page');
+  });
+
+  it('says nothing about a failure that a later reading has settled', async () => {
+    const found = await row({ status: 'warning', errorLabel: 'Page total only', lastFailureAt: '2026-07-15T00:00:00.000Z' });
+    expect(found.querySelector('.row-problem')).toBeNull();
   });
 });
 

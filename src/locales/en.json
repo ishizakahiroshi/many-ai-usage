@@ -198,6 +198,7 @@
   "popup.lastUpdated": "{value}",
   "popup.accountCount": "{n} accounts",
   "popup.unnamedAccount": "Account {n}",
+  "popup.refreshFailed": "Not refreshed:",
   "popup.openPage": "↗ Open page",
   "popup.settings": "⚙ Settings",
   "popup.permissionNeeded": "Permission needed",

@@ -9,6 +9,7 @@ import {
   NEEDS_TEACHING_FAILURE_THRESHOLD,
   PROVIDER_COLLECTION_MAX_LENGTH,
   PROVIDER_ID_MAX_LENGTH,
+  failedSinceCapture,
   safeParseAccountAnchor,
   safeParseAnchor,
   safeParseProvider,
@@ -1127,9 +1128,8 @@ export async function handleMessage(rawMessage: RuntimeMessage | unknown, sender
         const snapshot = dashboard.snapshots[provider.id];
         const state = dashboard.runtimeStates[provider.id];
         // These need the user's action; "stale" would hide the button or the reason for it.
-        const failedSinceCapture = state.status === 'error' && state.lastFailureAt != null && snapshot != null
-          && Date.parse(state.lastFailureAt) > Date.parse(snapshot.capturedAt);
-        const needsAction = state.status === 'needs_teaching' || state.status === 'needs_permission' || failedSinceCapture;
+        const needsAction = state.status === 'needs_teaching' || state.status === 'needs_permission'
+          || (state.status === 'error' && failedSinceCapture(snapshot, state));
         if (snapshot && !needsAction && isStale(snapshot, provider)) {
           return [provider.id, { ...state, stale: true, status: 'stale' as const }] as const;
         }

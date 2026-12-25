@@ -476,6 +476,11 @@ export function isStale(snapshot: NormalizedSnapshot | null, provider: ProviderC
   return now - capturedAt >= provider.refreshIntervalMinutes * 2 * 60_000;
 }
 
+/** True when the last attempt failed after the stored values were read. */
+export function failedSinceCapture(snapshot: NormalizedSnapshot | null, state: ProviderRuntimeState): boolean {
+  return snapshot != null && state.lastFailureAt != null && Date.parse(state.lastFailureAt) > Date.parse(snapshot.capturedAt);
+}
+
 export function makeRuntimeState(providerId: string, status: RuntimeStatus = 'never_seen'): ProviderRuntimeState {
   return {
     providerId,

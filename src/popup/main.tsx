@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'preact/hooks';
 import type { DashboardResponse } from '../shared/messages';
 import { ageLabel, formatMetric, remainingPercent, resetLabel, statusLabel } from '../shared/format';
-import type { NormalizedMetric, ProviderConfig, ProviderRuntimeState } from '../shared/schema';
+import { failedSinceCapture, type NormalizedMetric, type ProviderConfig, type ProviderRuntimeState } from '../shared/schema';
 import {
   initI18n,
   listLocales,
@@ -126,6 +126,8 @@ function ProviderRow({ provider, rowLabel, snapshot, state, reload, t, dragging,
   const [expanded, setExpanded] = useState(false);
   const lowest = useMemo(() => lowestMetric(snapshot?.metrics ?? []), [snapshot]);
   const metrics = snapshot?.metrics ?? [];
+  // The values are still the last ones read; say why the refresh after them did not work.
+  const problem = failedSinceCapture(snapshot, state) ? state.errorLabel : null;
   return (
     <article
       class={`provider-row ${expanded ? 'expanded' : ''} ${dragging ? 'dragging' : ''}`}
@@ -169,6 +171,7 @@ function ProviderRow({ provider, rowLabel, snapshot, state, reload, t, dragging,
         <button class="icon-button" onClick={() => refresh(provider.id, reload)} title={t('popup.refresh')} aria-label={t('popup.refreshAria', { name: provider.displayName })}>↻</button>
         <button class="icon-button" onClick={() => setExpanded((value) => !value)} title={t('popup.details')} aria-expanded={expanded} aria-label={t('popup.detailsAria', { name: provider.displayName })}>{expanded ? '▴' : '▾'}</button>
       </div>
+      {problem && <p class="row-problem">{t('popup.refreshFailed')} {problem}</p>}
       {expanded && (
         <div class="row-details">
           <span>{t('popup.confidence', { value: state.confidence })}</span>
@@ -402,7 +405,7 @@ function PopupApp() {
   const normal = dashboard.providers.filter((provider) => {
     const state = dashboard.runtimeStates[provider.id];
     const snapshot = dashboard.snapshots[provider.id];
-    return state?.status === 'ok' || state?.status === 'warning' || state?.status === 'stale' ? Boolean(snapshot?.metrics.length) : false;
+    return ['ok', 'warning', 'stale', 'error'].includes(state?.status) && Boolean(snapshot?.metrics.length);
   });
   const issues = dashboard.providers.filter((provider) => !normal.some((item) => item.id === provider.id));
   const localeOptions = catalog ? listLocales(catalog) : [{ code: locale, label: locale }];
