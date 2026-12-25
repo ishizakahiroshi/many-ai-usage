@@ -427,8 +427,8 @@ function OptionsApp() {
     reload();
   };
 
-  const removeMetric = async (metricId: string) => {
-    if (!t || !selectedProvider) return;
+  const removeMetric = async (metricId: string, label: string) => {
+    if (!t || !selectedProvider || !window.confirm(t('options.deleteConfirm', { name: label }))) return;
     await sendMessage({ type: 'REMOVE_METRIC', providerId: selectedProvider.id, metricId });
     setMessage(t('options.msgMetricRemoved'));
     reload();
@@ -773,7 +773,7 @@ function OptionsApp() {
                           <button type="button" onClick={() => void renameMetric(metric.metricId, metric.label)}>{t('common.rename')}</button>
                           <button type="button" onClick={() => void trackSelected(metric.metricId)}>{t('options.reteachValue')}</button>
                           <button type="button" onClick={() => void trackSelected(metric.metricId, 'reset')}>{t('options.reteachReset')}</button>
-                          <button type="button" onClick={() => void removeMetric(metric.metricId)}>{t('common.delete')}</button>
+                          <button type="button" onClick={() => void removeMetric(metric.metricId, metric.label)}>{t('common.delete')}</button>
                         </span>
                       </div>
                       <details class="track-json">

@@ -12,6 +12,7 @@ All notable changes to this project will be documented in this file.
 ### Changed
 
 - New installations now start with zero providers; no provider definitions are bundled or seeded automatically.
+- Deleting one tracked value in the settings asks for confirmation first, as deleting a provider does.
 
 ### Fixed
 

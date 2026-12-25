@@ -79,4 +79,16 @@ describe('settings page', () => {
     const others = sendMessage.mock.calls.map(([message]) => message.type).filter((type) => type !== 'START_PICKER');
     expect(new Set(others)).toEqual(new Set(['GET_DASHBOARD', 'SYNC_PERMISSION']));
   });
+
+  it('asks before one tracked value is deleted', async () => {
+    const confirm = vi.fn(() => false);
+    vi.stubGlobal('confirm', confirm);
+    const metrics = (await openOptions()).querySelector<HTMLElement>('.taught-metrics')!;
+    press(metrics, t('common.delete'));
+    expect(confirm).toHaveBeenCalledWith(t('options.deleteConfirm', { name: 'Weekly quota' }));
+    expect(sent('REMOVE_METRIC')).toHaveLength(0);
+    confirm.mockReturnValue(true);
+    press(metrics, t('common.delete'));
+    await vi.waitFor(() => expect(sent('REMOVE_METRIC')).toEqual([{ type: 'REMOVE_METRIC', providerId: 'fabrikam', metricId: 'weekly' }]));
+  });
 });
