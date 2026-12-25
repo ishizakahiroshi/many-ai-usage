@@ -243,20 +243,17 @@ function IssueCard({ provider, snapshot, state, reload, t }: {
     }
   };
 
-  const startTeach = (metricId?: string, options?: { resetFirst?: boolean }) => {
+  const startTeach = (metricId?: string, replaceMetrics = false) => {
     setTeachError('');
     setTeachBusy(true);
     void (async () => {
       try {
         if (!(await ensurePermission())) return;
-        if (options?.resetFirst) {
-          await sendMessage({ type: 'RESET_TEACH', providerId: provider.id });
-        }
         const result = await sendMessage<{ started?: boolean; reason?: string }>({
           type: 'START_PICKER',
           providerId: provider.id,
-          // After reset, always start a fresh multi-metric teach (no broken metric id).
-          metricId: options?.resetFirst ? undefined : metricId,
+          metricId,
+          replaceMetrics,
         });
         if (!result?.started) {
           setTeachError(teachFailMessage(t, result?.reason));
@@ -288,7 +285,7 @@ function IssueCard({ provider, snapshot, state, reload, t }: {
           <button
             class="primary-action"
             disabled={teachBusy}
-            onClick={() => startTeach(undefined, { resetFirst: true })}
+            onClick={() => startTeach(undefined, true)}
             title={t('popup.fixTrackingTitle')}
           >
             {t('popup.fixTracking')}

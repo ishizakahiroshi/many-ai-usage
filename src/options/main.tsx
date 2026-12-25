@@ -309,7 +309,7 @@ function OptionsApp() {
     reload();
   };
 
-  const trackSelected = async (metricId?: string, pickerMode: PickerMode = 'metrics', resetFirst = false) => {
+  const trackSelected = async (metricId?: string, pickerMode: PickerMode = 'metrics', replaceMetrics = false) => {
     if (!t || !selectedProvider) return;
     const granted = await requestPermission(selectedProvider.url);
     await sendMessage({ type: 'SYNC_PERMISSION', providerId: selectedProvider.id, granted });
@@ -325,11 +325,6 @@ function OptionsApp() {
     } catch {
       /* options may not expose getCurrent in all hosts */
     }
-    if (resetFirst) {
-      setMessage(t('options.msgClearingTracks'));
-      await sendMessage({ type: 'RESET_TEACH', providerId: selectedProvider.id });
-      reload();
-    }
     setMessage(pickerMode === 'reset'
       ? t('options.msgStartTeachReset')
       : pickerMode === 'account'
@@ -338,8 +333,9 @@ function OptionsApp() {
     const result = await sendMessage<{ started?: boolean; reason?: string }>({
       type: 'START_PICKER',
       providerId: selectedProvider.id,
-      metricId: resetFirst ? undefined : metricId,
+      metricId,
       pickerMode,
+      replaceMetrics,
     });
     if (result?.started === false) {
       const detail = result.reason === 'permission_denied'

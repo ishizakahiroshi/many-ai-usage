@@ -114,6 +114,20 @@ describe('popup track button', () => {
   });
 });
 
+describe('popup Fix tracking button', () => {
+  it('starts teaching without clearing the current settings first', async () => {
+    (chrome.permissions as unknown as { request: unknown }).request = vi.fn(async () => true);
+    sendMessage.mockImplementation(async (message: { type: string }) => {
+      if (message.type === 'GET_DASHBOARD') return { ...dashboard, runtimeStates: { fabrikam: { status: 'needs_teaching', confidence: 'taught' } } };
+      return { started: false, reason: 'tab_create_failed' };
+    });
+    const card = await openIssueCard();
+    [...card.querySelectorAll('button')].find((button) => button.textContent === 'popup.fixTracking')!.click();
+    await vi.waitFor(() => expect(sendMessage).toHaveBeenCalledWith(expect.objectContaining({ type: 'START_PICKER', replaceMetrics: true })));
+    expect(new Set(sendMessage.mock.calls.map(([message]) => message.type))).toEqual(new Set(['GET_DASHBOARD', 'SYNC_PERMISSION', 'START_PICKER']));
+  });
+});
+
 describe('popup issue card for a provider that needs permission', () => {
   it('offers no delete button, so one click cannot drop taught values and account marks', async () => {
     const card = await openIssueCard();

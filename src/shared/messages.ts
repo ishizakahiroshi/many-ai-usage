@@ -29,7 +29,8 @@ export type RuntimeMessage =
   | { type: 'APPLY_STARTER_PROVIDERS'; providers: ProviderConfig[]; replaceExisting?: boolean }
   | { type: 'DELETE_PROVIDER'; providerId: string }
   | { type: 'REORDER_PROVIDERS'; ids: string[] }
-  | { type: 'START_PICKER'; providerId: string; metricId?: string; pickerMode?: PickerMode }
+  /** replaceMetrics: Done replaces every taught metric and value; until then the old ones stay. */
+  | { type: 'START_PICKER'; providerId: string; metricId?: string; pickerMode?: PickerMode; replaceMetrics?: boolean }
   | {
     type: 'SAVE_METRIC';
     providerId: string;
@@ -50,8 +51,6 @@ export type RuntimeMessage =
   | { type: 'SAVE_RESET_ANCHOR'; providerId: string; metricId: string; resetAnchor: AnchorFingerprint }
   | { type: 'RENAME_METRIC'; providerId: string; metricId: string; label: string }
   | { type: 'REMOVE_METRIC'; providerId: string; metricId: string }
-  /** Clear all taught metrics and failure counters so the user can start teach from a clean slate. */
-  | { type: 'RESET_TEACH'; providerId: string }
   | { type: 'DONE_TEACH'; providerId: string }
   | { type: 'CANCEL_TEACH'; providerId: string };
 

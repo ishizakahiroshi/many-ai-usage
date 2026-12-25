@@ -72,6 +72,8 @@ type TeachSession = {
   pickerMode: PickerMode;
   /** True when teach opened a fresh tab — close it on Done/Cancel. False when reusing the user's tab. */
   closeTabOnExit: boolean;
+  /** Fix tracking: Done replaces every taught metric instead of adding to them. */
+  replaceMetrics: boolean;
   metrics: TaughtMetric[];
   liveReads: Record<string, LiveMetricRead>;
   /** Teaching only the account identity is a complete session — Done must not require a metric. */
@@ -138,6 +140,7 @@ function restoredTeachSession(value: unknown): TeachSession | null {
     metricId: typeof raw.metricId === 'string' ? raw.metricId : undefined,
     pickerMode: raw.pickerMode as PickerMode,
     closeTabOnExit: raw.closeTabOnExit,
+    replaceMetrics: raw.replaceMetrics === true,
     metrics: metrics as TaughtMetric[],
     liveReads,
     accountSaved: raw.accountSaved,
@@ -510,6 +513,7 @@ async function activatePickerOnTab(
     metricId: pending.metricId,
     pickerMode: pending.pickerMode,
     closeTabOnExit: pending.closeTabOnExit,
+    replaceMetrics: pending.replaceMetrics,
     metrics: [],
     liveReads: {},
     accountSaved: false,
@@ -685,6 +689,7 @@ export async function startPicker(
   metricId?: string,
   sender?: chrome.runtime.MessageSender,
   pickerMode: PickerMode = 'metrics',
+  replaceMetrics = false,
 ): Promise<{ started: boolean; tabId?: number; reason?: string }> {
   const provider = await getProvider(providerId);
   if (!provider) return { started: false, reason: 'provider_missing' };
@@ -701,6 +706,7 @@ export async function startPicker(
       returnTabId: active?.id !== tabId ? active?.id : undefined,
       pickerMode,
       closeTabOnExit,
+      replaceMetrics,
     });
   };
 
@@ -804,7 +810,8 @@ function exactFingerprint(value: string): string {
 async function distinctMetricId(metric: TaughtMetric, session: TeachSession, providerId: string): Promise<TaughtMetric> {
   if (session.metricId === metric.metricId) return metric;
   const provider = await getProvider(providerId);
-  const known = [...session.metrics, ...(provider?.metrics ?? [])];
+  // Metrics that Done replaces do not take an id away from the new ones.
+  const known = [...session.metrics, ...(session.replaceMetrics ? [] : provider?.metrics ?? [])];
   const key = elementKey(metric);
   const suffix = `-${exactFingerprint(`${metric.label}:${key}`)}`;
   const distinct = { ...metric, metricId: `${metric.metricId.slice(0, PROVIDER_ID_MAX_LENGTH - suffix.length)}${suffix}` };
@@ -1013,7 +1020,7 @@ async function saveCompletedTeach(tabId: number, session: TeachSession): Promise
   if (!provider) return false;
   // Account-only teach is already persisted by SAVE_ACCOUNT_ANCHOR — let Done return.
   if (session.metrics.length === 0) return session.accountSaved;
-  const metrics = [...provider.metrics];
+  const metrics = session.replaceMetrics ? [] : [...provider.metrics];
   for (const staged of session.metrics) {
     // Merge by metricId only. Matching on label silently overwrote an older metric
     // when two taught values happened to share a display name (e.g. multi-column
@@ -1027,6 +1034,11 @@ async function saveCompletedTeach(tabId: number, session: TeachSession): Promise
   const nextProvider = { ...provider, mode: 'taught' as const, metrics, updatedAt: now };
   // A provider that would fail the schema is not written; report the failure instead of saved:true.
   if (!(await upsertProvider(nextProvider))) return false;
+  if (session.replaceMetrics) {
+    // The values and problems on record belong to the metrics that were just replaced.
+    await clearSnapshot(provider.id);
+    await setRuntimeState(makeRuntimeState(provider.id));
+  }
   // Persist values observed at click time so the dashboard is not empty when re-query fails on SPA pages.
   const sessionSnapshot = snapshotFromLiveReads(nextProvider, session, now);
   if (sessionSnapshot) {
@@ -1278,7 +1290,7 @@ export async function handleMessage(rawMessage: RuntimeMessage | unknown, sender
       return { reordered: true };
     }
     case 'START_PICKER':
-      return startPicker(message.providerId, message.metricId, sender, message.pickerMode);
+      return startPicker(message.providerId, message.metricId, sender, message.pickerMode, message.replaceMetrics === true);
     case 'SAVE_METRIC': {
       // Page-derived anchors must fit the stored schema, or Done would write a provider that the
       // next read drops (and the next write then erases).
@@ -1295,6 +1307,7 @@ export async function handleMessage(rawMessage: RuntimeMessage | unknown, sender
           returnTabId: undefined,
           pickerMode: 'metrics',
           closeTabOnExit: false,
+          replaceMetrics: false,
           metrics: [],
           liveReads: {},
           accountSaved: false,
@@ -1396,30 +1409,6 @@ export async function handleMessage(rawMessage: RuntimeMessage | unknown, sender
         await setRuntimeState({ ...state, status, errorLabel: warningReason, consecutiveFailures: 0 });
       }
       return { removed: true };
-    }
-    case 'RESET_TEACH': {
-      const provider = await getProvider(message.providerId);
-      if (!provider) return { reset: false };
-      // Drop broken taught anchors so the next Track starts clean (user is stuck on "Grok Build not read").
-      const resetWritten = await upsertProvider({
-        ...provider,
-        metrics: [],
-        mode: 'auto',
-        updatedAt: new Date().toISOString(),
-      });
-      if (!resetWritten) return { reset: false };
-      await clearSnapshot(provider.id);
-      const state = await getRuntimeState(provider.id);
-      await setRuntimeState({
-        ...state,
-        status: 'never_seen',
-        errorLabel: null,
-        consecutiveFailures: 0,
-        stale: false,
-        confidence: 'none',
-      });
-      obsLog('bg.teach.reset', { providerId: provider.id });
-      return { reset: true };
     }
     case 'DONE_TEACH': {
       const staged = await stagedSession(message, sender);

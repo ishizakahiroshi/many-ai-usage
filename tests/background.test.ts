@@ -1039,6 +1039,75 @@ describe('background continuous teach sessions', () => {
     };
   }
 
+  describe('Fix tracking (teach every value again)', () => {
+    const sender = { tab: { id: 99 } } as chrome.runtime.MessageSender;
+    const old = { ...metric('weekly', 'Weekly quota'), valueAnchor: { selectors: ['#old-weekly'] } };
+    const oldValue = {
+      id: 'weekly', label: 'Weekly quota', kind: 'percent', unit: 'percent', window: { id: 'weekly', label: 'Weekly quota' },
+      used: null, remaining: 40, total: 100, resetAt: null, resetLabel: null, confidence: 'taught',
+      evidence: { value: '40%', label: 'Weekly quota', reset: null, semanticSignals: [] },
+    };
+
+    beforeEach(async () => {
+      state.providers = [{ ...provider(), mode: 'taught', metrics: [old, metric('rolling', 'Rolling quota')] }];
+      await background.handleMessage({
+        type: 'CAPTURE_RESULT',
+        providerId: 'fixture:continuous',
+        snapshot: {
+          providerId: 'fixture:continuous', displayName: 'Synthetic AI', capturedAt: '2026-07-16T00:00:00.000Z',
+          source: 'user_taught', status: 'ok', metrics: [oldValue], warningReason: null, lastFailureReason: null,
+        },
+      });
+      (chrome.tabs.query as any) = vi.fn(async () => []);
+      getTab.mockImplementation(async (tabId: number) => ({ id: tabId, url: 'https://example.test/usage', status: 'complete' }));
+    });
+
+    const start = () => background.handleMessage({ type: 'START_PICKER', providerId: 'fixture:continuous', replaceMetrics: true });
+    const dashboard = () => background.handleMessage({ type: 'GET_DASHBOARD' }) as Promise<{
+      providers: ProviderConfig[]; snapshots: Record<string, { metrics: Array<{ id: string; remaining: number }> } | null>;
+    }>;
+
+    it('keeps the settings and values until Done, also when the user cancels', async () => {
+      const before = structuredClone(state);
+      expect(await start()).toEqual({ started: true, tabId: 99 });
+      await background.handleMessage({ type: 'SAVE_METRIC', providerId: 'fixture:continuous', metric: metric('monthly', 'Monthly quota') }, sender);
+      expect(state).toEqual(before);
+      await background.handleMessage({ type: 'CANCEL_TEACH', providerId: 'fixture:continuous' }, sender);
+      expect(state).toEqual(before);
+    });
+
+    it('keeps them when the teach page cannot be opened', async () => {
+      const before = structuredClone(state);
+      createTab.mockResolvedValueOnce({});
+      expect(await start()).toEqual({ started: false, reason: 'tab_create_failed' });
+      expect(state).toEqual(before);
+    });
+
+    it('replaces every old value on Done, also after a service-worker restart', async () => {
+      await start();
+      vi.resetModules();
+      background = await import('../src/background/index');
+      await background.handleMessage({
+        type: 'SAVE_METRIC',
+        providerId: 'fixture:continuous',
+        metric: metric('weekly', 'Weekly quota'),
+        liveRead: { value: 62, used: null, remaining: 62, total: 100, unit: 'percent', evidence: '62%', semanticSignals: ['remaining'] },
+      }, sender);
+      expect(await background.handleMessage({ type: 'DONE_TEACH', providerId: 'fixture:continuous' }, sender)).toEqual({ saved: true });
+      const after = await dashboard();
+      // The same generated id is not mistaken for a second element of the old set.
+      expect(after.providers[0]!.metrics.map((item) => [item.metricId, item.valueAnchor?.selectors])).toEqual([['weekly', ['#weekly']]]);
+      expect(after.snapshots['fixture:continuous']!.metrics.map((item) => [item.id, item.remaining])).toEqual([['weekly', 62]]);
+    });
+
+    it('does not show an old value under a value that was taught again but not read', async () => {
+      await start();
+      await background.handleMessage({ type: 'SAVE_METRIC', providerId: 'fixture:continuous', metric: metric('weekly', 'Weekly quota') }, sender);
+      await background.handleMessage({ type: 'DONE_TEACH', providerId: 'fixture:continuous' }, sender);
+      expect((await dashboard()).snapshots['fixture:continuous']).toBeNull();
+    });
+  });
+
   it('keeps earlier metric values on the dashboard when Done adds one more metric', async () => {
     state.providers[0] = { ...provider(), mode: 'taught', metrics: [metric('a', 'A'), metric('b', 'B')] };
     state['snapshot:fixture:continuous'] = storedSnapshot({ a: 40, b: 50 });

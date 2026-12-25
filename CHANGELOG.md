@@ -23,6 +23,7 @@ All notable changes to this project will be documented in this file.
 - Deleting one tracked metric keeps the values of the others, and deleting the last one turns the provider back into a page tile.
 - Saving provider settings no longer hides a reported read problem, and a provider switched to **Page tile** stops showing old values.
 - Overwriting a provider from a starter pack with a different page drops the values read from the previous page.
+- **Fix tracking** keeps the current settings and values until the values taught again are saved with **Done and return**; cancelling, or a usage page that does not open, no longer loses them.
 - Firefox: saving a provider and **Track** ask for host access again; the request used to be made too late for Firefox to accept it. Pages on a custom port, such as `http://localhost:8080`, can now be allowed as well.
 - While a taught value is being saved, the click no longer reaches the page, where it could follow a link and close the teach panel.
 - Readable values are kept when many other metrics on the page could not be read, and an unknown unit is no longer printed as "custom".
