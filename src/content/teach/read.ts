@@ -92,20 +92,22 @@ function labelLooksLikeBreakdown(label: string): boolean {
 
 function normalizedValues(metric: TaughtMetric, extracted: ExtractedValue, headlineFallback: boolean): Pick<NormalizedMetric, 'used' | 'remaining' | 'total'> {
   const value = extracted.value;
+  const total = extracted.total ?? (metric.unit === 'percent' || extracted.unit === 'percent' ? 100 : null);
   if (headlineFallback) {
     // Page totals like「52% 使用済」should surface as used%, not the old broken legend label semantics.
     if (extracted.semanticSignals.includes('used') || /使用済|使用済み|used/i.test(extracted.evidence)) {
-      return { used: extracted.used ?? value, remaining: null, total: extracted.total ?? 100 };
+      return { used: extracted.used ?? value, remaining: null, total };
     }
     if (extracted.semanticSignals.includes('remaining') || /残り|remaining/i.test(extracted.evidence)) {
-      return { used: null, remaining: extracted.remaining ?? value, total: extracted.total ?? 100 };
+      return { used: null, remaining: extracted.remaining ?? value, total };
     }
   }
   const interpretation = metric.interpretation ?? 'unknown';
-  if (interpretation === 'used_percent' || interpretation === 'used_total') return { used: extracted.used ?? value, remaining: null, total: extracted.total };
-  if (interpretation === 'remaining_percent' || interpretation === 'remaining_total') return { used: null, remaining: extracted.remaining ?? value, total: extracted.total };
-  if (interpretation === 'absolute_value') return { used: null, remaining: value, total: extracted.total };
-  return { used: extracted.used, remaining: extracted.remaining ?? (metric.unit === 'percent' ? value : null), total: extracted.total };
+  if (interpretation === 'used_percent' || interpretation === 'used_total') return { used: extracted.used ?? value, remaining: null, total };
+  if (interpretation === 'remaining_percent' || interpretation === 'remaining_total') return { used: null, remaining: extracted.remaining ?? value, total };
+  // Older pickers saved ratios without a "used" label as absolute values.
+  if (interpretation === 'absolute_value' && !extracted.semanticSignals.includes('used-total')) return { used: null, remaining: value, total };
+  return { used: extracted.used, remaining: extracted.remaining ?? (metric.unit === 'percent' && extracted.used == null ? value : null), total };
 }
 
 export function readTaught(document: Document, provider: ProviderConfig, now = Date.now()): NormalizedSnapshot {
@@ -122,9 +124,19 @@ export function readTaught(document: Document, provider: ProviderConfig, now = D
     href: typeof location !== 'undefined' ? urlForLog(location.href) : '',
     bodyChildren: document.body?.childElementCount ?? 0,
   });
-  for (const taught of taughtList) {
-    const resolved = resolvePath(document, taught);
+  // Reserve direct hits before recovery, regardless of teaching order. A wrapper
+  // around an occupied value can otherwise win the same headline search.
+  const readings = taughtList.map((taught) => ({ taught, resolved: resolvePath(document, taught) }));
+  function reserve(element: Element | null): void {
+    while (element && !usedHeadlineElements.has(element)) {
+      usedHeadlineElements.add(element);
+      element = element.parentElement;
+    }
+  }
+  for (const { resolved } of readings) if (resolved.path === 'selector') reserve(resolved.element);
+  for (const { taught, resolved } of readings) {
     let element = resolved.element;
+    if (element && resolved.path !== 'selector' && usedHeadlineElements.has(element)) element = null;
     let resolveVia: 'selector' | 'fingerprint' | 'label' | 'headline' | 'none' = resolved.path;
     let headlineFallback = false;
     let extracted = element ? extractValue(element) : null;
@@ -143,9 +155,7 @@ export function readTaught(document: Document, provider: ProviderConfig, now = D
           element = headline;
           extracted = headlineExtracted;
           headlineFallback = true;
-          usedHeadlineFallback = true;
           resolveVia = 'headline';
-          usedHeadlineElements.add(headline);
         }
       }
     }
@@ -161,10 +171,14 @@ export function readTaught(document: Document, provider: ProviderConfig, now = D
       evidenceLen: extracted?.evidence.length ?? 0,
       selectorCount: taught.valueAnchor?.selectors.length ?? 0,
     });
-    if (!element || !extracted || extracted.value == null) {
+    if (!element || !extracted || extracted.value == null
+        || (taught.unit === 'percent' && extracted.semanticSignals.includes('used-total'))
+        || (taught.unit !== 'custom' && extracted.unit !== 'custom' && extracted.unit !== taught.unit)) {
       missing.push(taught.label);
       continue;
     }
+    reserve(element);
+    if (headlineFallback) usedHeadlineFallback = true;
     const values = normalizedValues(taught, extracted, headlineFallback);
     const unit = taught.unit === 'custom' ? extracted.unit : taught.unit;
     const resetElement = taught.resetAnchor ? resolveAnchor(document, taught.resetAnchor) : null;

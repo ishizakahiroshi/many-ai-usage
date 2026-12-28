@@ -1,4 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { extractValue } from '../src/content/teach/extract';
+import { makeMetric } from '../src/content/teach/picker';
+import { formatMetric } from '../src/shared/format';
 import type { RuntimeMessage } from '../src/shared/messages';
 import type { ProviderConfig, TaughtMetric } from '../src/shared/schema';
 
@@ -195,6 +198,20 @@ describe('background continuous teach sessions', () => {
     await background.handleMessage({ type: 'CANCEL_TEACH', providerId: 'fixture:continuous' }, sender);
     expect(state.providers[0].metrics).toHaveLength(0);
     expect(removeTab).toHaveBeenCalledWith(99);
+  });
+
+  it('shows the remaining share immediately after teaching used percentages', async () => {
+    document.body.innerHTML = '<p id="a">42% used</p><p id="b" aria-valuenow="3" aria-valuemax="5">使用済</p>';
+    await openTeachSession();
+    const sender = { tab: { id: 99 } } as chrome.runtime.MessageSender;
+    for (const element of document.querySelectorAll('p')) {
+      await background.handleMessage({
+        type: 'SAVE_METRIC', providerId: 'fixture:continuous',
+        metric: makeMetric(element, element.id), liveRead: extractValue(element),
+      }, sender);
+    }
+    await background.handleMessage({ type: 'DONE_TEACH', providerId: 'fixture:continuous' }, sender);
+    expect(state[SNAPSHOT_KEY].metrics.map(formatMetric)).toEqual(['58%', '40%']);
   });
 
   it('keeps teach-time live values when a later empty CAPTURE_RESULT arrives', async () => {

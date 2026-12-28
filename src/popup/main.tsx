@@ -128,6 +128,7 @@ function ProviderRow({ provider, rowLabel, snapshot, state, reload, t, dragging,
   const metrics = snapshot?.metrics ?? [];
   // The values are still the last ones read; say why the refresh after them did not work.
   const problem = failedSinceCapture(snapshot, state) ? state.errorLabel : null;
+  const warning = snapshot?.lastFailureReason ?? snapshot?.warningReason;
   return (
     <article
       class={`provider-row ${expanded ? 'expanded' : ''} ${dragging ? 'dragging' : ''}`}
@@ -161,6 +162,7 @@ function ProviderRow({ provider, rowLabel, snapshot, state, reload, t, dragging,
           <div class="provider-name-copy">
             <span class="provider-name-text">{rowLabel}</span>
             <small class="provider-age">{t('popup.lastUpdated', { value: ageLabel(snapshot?.capturedAt ?? null, t) })}</small>
+            {state.status === 'stale' && <small class="provider-age">{statusLabel(state, t)}</small>}
           </div>
         </div>
         <div class="windows" style={{ gridTemplateColumns: `repeat(${Math.max(1, Math.min(3, metrics.length))}, minmax(0, 1fr))` }}>
@@ -171,7 +173,9 @@ function ProviderRow({ provider, rowLabel, snapshot, state, reload, t, dragging,
         <button class="icon-button" onClick={() => refresh(provider.id, reload)} title={t('popup.refresh')} aria-label={t('popup.refreshAria', { name: provider.displayName })}>↻</button>
         <button class="icon-button" onClick={() => setExpanded((value) => !value)} title={t('popup.details')} aria-expanded={expanded} aria-label={t('popup.detailsAria', { name: provider.displayName })}>{expanded ? '▴' : '▾'}</button>
       </div>
-      {problem && <p class="row-problem">{t('popup.refreshFailed')} {problem}</p>}
+      {problem
+        ? <p class="row-problem">{t('popup.refreshFailed')} {problem}</p>
+        : warning && <p class="row-problem">{warning}</p>}
       {expanded && (
         <div class="row-details">
           <span>{t('popup.confidence', { value: state.confidence })}</span>
