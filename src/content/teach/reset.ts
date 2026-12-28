@@ -2,7 +2,7 @@ import type { AnchorFingerprint } from '../../shared/schema';
 import { createAnchorFingerprint } from './selector';
 
 const RESET_WORDS = /(\b(?:reset|resets|renew|renews|next\s+window)\b|リセット|次回\s*更新|更新\s*(?:まで|後|予定)|(?:に|で)\s*更新(?:され(?:る|ます)?)?|次のウィンドウ|下次)/i;
-const NON_RESET_UPDATE = /(\b(?:last\s+updated|last\s+update|updated\s+at)\b|最終\s*更新|(?:^|[\s(（])更新日時?\s*[:：])/i;
+export const NON_RESET_UPDATE = /(\b(?:last\s+updated|last\s+update|updated\s+at)\b|最終\s*更新|(?:^|[\s(（])更新日時?\s*[:：])/i;
 /** Slash/ISO dates, relative countdowns, and Grok-style「2026年7月24日 9:15」. */
 const RESET_VALUE = /(\d{4}[\/.\-]\d{1,2}[\/.\-]\d{1,2}|\d{4}\s*年\s*\d{1,2}\s*月\s*\d{1,2}\s*日|(?:in|within)\s+\d+(?:\.\d+)?\s*(?:months?|mos?|minutes?|mins?|m|hours?|hrs?|h|days?|d)\b|\d+(?:\.\d+)?\s*(?:(?:か|ヶ|箇)?月|分|時間|日)\s*(?:後|まで)|(?:リセット|更新)\s*まで\s*\d+(?:\.\d+)?\s*(?:(?:か|ヶ|箇)?月|分|時間|日)|tomorrow|明日|明天)/i;
 
@@ -237,7 +237,11 @@ export function parseResetText(text: string, now = Date.now()): string | null {
     }
     return plausibleResetIso(new Date(now + offset), now);
   }
-  if (/tomorrow|明日|明天/i.test(text)) return plausibleResetIso(new Date(now + 24 * 60 * 60_000), now);
+  if (/tomorrow|明日|明天/i.test(text)) {
+    // Adding one day would replace an explicit clock with the capture time.
+    if (/\d{1,2}\s*(?:[:：]\s*\d{2}|時|[ap]\.?m\b)/i.test(text)) return null;
+    return plausibleResetIso(new Date(now + 24 * 60 * 60_000), now);
+  }
   return null;
 }
 

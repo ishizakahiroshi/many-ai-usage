@@ -75,10 +75,10 @@ describe('popup row of a provider whose last refresh failed', () => {
     used: null, remaining: 40, total: 100, resetAt: null, resetLabel: null, confidence: 'taught',
     evidence: { value: '40%', label: 'Weekly', reset: null, semanticSignals: [] },
   };
-  const row = async (state: Record<string, unknown>) => {
+  const row = async (state: Record<string, unknown>, lastFailureReason: string | null = null) => {
     sendMessage.mockImplementation(async (message: { type: string }) => (message.type === 'GET_DASHBOARD' ? {
       ...dashboard,
-      snapshots: { fabrikam: { capturedAt: '2026-07-16T00:00:00.000Z', metrics: [value], warningReason: null, lastFailureReason: null } },
+      snapshots: { fabrikam: { capturedAt: '2026-07-16T00:00:00.000Z', metrics: [value], warningReason: null, lastFailureReason } },
       runtimeStates: { fabrikam: { confidence: 'taught', lastFailureAt: null, ...state } },
     } : undefined));
     await import('../src/popup/main');
@@ -99,6 +99,17 @@ describe('popup row of a provider whose last refresh failed', () => {
   it('also when the page opened but the taught value was not on it', async () => {
     const found = await row({ status: 'stale', errorLabel: 'Open the usage page', lastFailureAt: '2026-07-16T01:00:00.000Z' });
     expect(found.querySelector('.row-problem')?.textContent).toContain('Open the usage page');
+  });
+
+  it('shows a partial read warning alongside the values that were read', async () => {
+    const found = await row({ status: 'warning', lastFailureAt: '2026-07-16T00:00:00.000Z' }, 'Unable to read: Daily.');
+    expect(found.querySelector('.mini-metric strong')?.textContent).toBe('40%');
+    expect(found.querySelector('.row-problem')?.textContent).toBe('Unable to read: Daily.');
+  });
+
+  it('shows the stale status with the age of the last reading', async () => {
+    const found = await row({ status: 'stale' });
+    expect(found.querySelector('.provider-name-copy')?.textContent).toContain('stale');
   });
 
   it('says nothing about a failure that a later reading has settled', async () => {

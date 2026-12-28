@@ -4,7 +4,7 @@ import type { NormalizedMetric, ProviderRuntimeState, RuntimeStatus } from './sc
 export function remainingPercent(metric: NormalizedMetric): number | null {
   if (metric.unit === 'percent') {
     if (metric.remaining != null) return metric.remaining;
-    if (metric.used != null && metric.total != null) return metric.total - metric.used;
+    if (metric.used != null && metric.total != null) return Math.max(0, Math.min(100, metric.total - metric.used));
   }
   if (metric.remaining != null && metric.total != null && metric.total > 0) return (metric.remaining / metric.total) * 100;
   // Taught "450 / 500 requests used" stores used + total only.
@@ -22,6 +22,7 @@ export function formatMetric(metric: NormalizedMetric): string {
   const unit = metric.unit === 'custom' ? '' : ` ${metric.unit}`;
   if (metric.remaining != null) return `${metric.remaining.toLocaleString()}${unit}`;
   if (metric.used != null && metric.total != null) return `${metric.used.toLocaleString()} / ${metric.total.toLocaleString()}${unit}`;
+  if (metric.used != null) return `${metric.used.toLocaleString()}${unit}`;
   return '—';
 }
 

@@ -1,16 +1,152 @@
 import { describe, expect, it } from 'vitest';
 import { extractValue } from '../src/content/teach/extract';
 import { makeMetric } from '../src/content/teach/picker';
+import { readTaught } from '../src/content/teach/read';
 import { parseResetText } from '../src/content/teach/reset';
 import { formatMetric, remainingPercent, resetLabel } from '../src/shared/format';
-import type { NormalizedMetric } from '../src/shared/schema';
+import type { NormalizedMetric, ProviderConfig } from '../src/shared/schema';
 
 const HOUR = 60 * 60_000;
 const MINUTE = 60_000;
 
+describe('taught values on the dashboard', () => {
+  function read(metrics: ProviderConfig['metrics']) {
+    const now = '2026-07-16T00:00:00.000Z';
+    return readTaught(document, {
+      schema: 'many-ai-usage.provider.v1', id: 'fixture:limits', displayName: 'Synthetic AI',
+      url: 'https://example.test/usage', urlMatch: [], mode: 'taught', displayEnabled: true,
+      refreshIntervalMinutes: 15, metrics, createdAt: now, updatedAt: now, order: 0,
+    }, Date.parse(now));
+  }
+
+  function teach(html: string) {
+    document.body.innerHTML = html;
+    return makeMetric(document.body.firstElementChild!);
+  }
+
+  it('uses the numerator of an unqualified ratio as used, including zero', () => {
+    const metric = teach('<p>450 / 500 requests</p>');
+    expect(remainingPercent(read([metric]).metrics[0])).toBe(10);
+    document.body.innerHTML = '<p>0 / 500 requests</p>';
+    expect(remainingPercent(read([metric]).metrics[0])).toBe(100);
+    const left = teach('<p>50 / 500 requests remaining</p>');
+    expect(remainingPercent(read([left]).metrics[0])).toBe(10);
+  });
+
+  it('uses the ratio when an earlier picker saved it as an absolute value', () => {
+    const metric = teach('<p>450 / 500 requests</p>');
+    expect(remainingPercent(read([{ ...metric, interpretation: 'absolute_value' }]).metrics[0])).toBe(10);
+  });
+
+  it('keeps the used label beside a selected percentage', () => {
+    document.body.innerHTML = '<div><span>42%</span> used</div>';
+    const metric = makeMetric(document.querySelector('span')!);
+    expect(formatMetric(read([metric]).metrics[0])).toBe('58%');
+  });
+
+  it('does not invent a limit of 100 for a fallback count', () => {
+    const metric = teach('<p id="old">10 / 50 requests used</p>');
+    document.body.innerHTML = '<strong>20 requests used</strong>';
+    expect(remainingPercent(read([metric]).metrics[0])).toBeNull();
+  });
+
+  it('borrows the unit from a parent without borrowing a different value', () => {
+    for (const [html, expected] of [
+      ['<div>40 requests used<span>3</span></div>', 3],
+      ['<div><span>—</span><span>70% used</span></div>', null],
+      ['<div><span>80</span> Resets in 5 hours</div>', 80],
+    ] as const) {
+      document.body.innerHTML = html;
+      expect(extractValue(document.querySelector('span')!).value, html).toBe(expected);
+    }
+  });
+
+  it('reads dot groups followed by an explicit decimal comma', () => {
+    const metric = teach('<p>1.250,78 / 3.000,00 credits used</p>');
+    expect(read([metric]).metrics[0]).toMatchObject({ used: 1250.78, total: 3000 });
+  });
+
+  it('keeps an explicit remaining label under a usage heading', () => {
+    const metric = teach('<p>Weekly usage: 80% remaining</p>');
+    expect(formatMetric(read([metric]).metrics[0])).toBe('80%');
+  });
+
+  it('matches the first percentage to its own label when both shares are present', () => {
+    for (const text of ['70% remaining, 30% used', '30% used, 70% remaining']) {
+      const metric = teach(`<p>${text}</p>`);
+      expect(formatMetric(read([metric]).metrics[0]), text).toBe('70%');
+    }
+  });
+
+  it('shows a used count even when the page gives no limit', () => {
+    const metric = teach('<p>400 credits used</p>');
+    const [value] = read([metric]).metrics;
+    expect(formatMetric(value)).toBe('400 credits');
+    expect(remainingPercent(value)).toBeNull();
+  });
+
+  it('shows zero remaining for over-quota usage', () => {
+    const metric = teach('<p>120% used</p>');
+    expect(formatMetric(read([metric]).metrics[0])).toBe('0%');
+  });
+
+  it('keeps the used signal when an older metric has no interpretation', () => {
+    const metric = teach('<p>30% used</p>');
+    delete metric.interpretation;
+    expect(formatMetric(read([metric]).metrics[0])).toBe('70%');
+  });
+
+  it('keeps a percent scale when aria-valuemax is omitted', () => {
+    const metric = teach('<p aria-valuenow="30" aria-label="30% used">30%</p>');
+    expect(formatMetric(read([metric]).metrics[0])).toBe('70%');
+  });
+
+  it('does not take a limit or a reset date for a missing reading', () => {
+    const metric = teach('<p id="value">70% remaining</p>');
+    for (const text of [
+      '— / 500 requests', 'N/A / 500', '20 / 80', 'Last updated: 09:15',
+      '最終更新: 2026年7月24日 9:15', 'Resets in 3 hours', 'リセットまで 5 時間', '2026年7月24日 9:15 にリセット',
+    ]) {
+      document.querySelector('#value')!.textContent = text;
+      expect(read([metric]).status, text).toBe('no_data');
+    }
+  });
+
+  it('does not turn an update age or a calendar date into a quantity', () => {
+    for (const text of ['Last updated 5 minutes ago', '最終更新 5分前', 'Resets on 07/24/2026 at 09:15']) {
+      document.body.innerHTML = `<p>${text}</p>`;
+      expect(extractValue(document.body.firstElementChild!).value, text).toBeNull();
+    }
+  });
+
+  it('does not convert a different unit to the taught unit during recovery', () => {
+    const metric = teach('<p id="old">40 / 50 requests used</p>');
+    document.body.innerHTML = '<strong>70% used</strong>';
+    expect(read([metric]).status).toBe('no_data');
+  });
+
+  it('does not fill a missing value from another live selector or its container', () => {
+    document.body.innerHTML = '<section><p id="a">20% used</p></section><section><p id="b">70% used</p></section>';
+    const a = makeMetric(document.querySelector('#a')!, 'a');
+    const b = makeMetric(document.querySelector('#b')!, 'b');
+    document.querySelector('#a')!.textContent = '—';
+    for (const order of [[a, b], [b, a]]) {
+      const result = read(order);
+      expect(result.metrics.map((item) => item.id)).toEqual(['b']);
+      expect(result.status).toBe('warning');
+      expect(result.lastFailureReason).toBeTruthy();
+    }
+  });
+});
+
 describe('compound relative reset times', () => {
   const now = Date.UTC(2026, 6, 1, 0, 0, 0);
   const iso = (offset: number): string => new Date(now + offset).toISOString();
+
+  it('keeps the page clock instead of adding 24 hours to the time of capture', () => {
+    expect(parseResetText('Resets tomorrow at 09:00 UTC', now)).toBeNull();
+    expect(parseResetText('明日 9時にリセット', now)).toBeNull();
+  });
 
   it('adds every unit of an English countdown', () => {
     expect(parseResetText('Resets in 4 hr 52 min', now)).toBe(iso(4 * HOUR + 52 * MINUTE));

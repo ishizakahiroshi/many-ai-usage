@@ -692,7 +692,7 @@ export function makeMetric(element: Element, metricId?: string, pointer?: { x: n
   const extracted = extractValue(target);
   const label = metricLabel(target, anchor.nearbyLabel ?? extracted.evidence);
   const unit = extracted.unit;
-  const interpretation = extracted.semanticSignals.includes('used')
+  const interpretation = extracted.used != null
     ? (unit === 'percent' ? 'used_percent' : 'used_total')
     : extracted.semanticSignals.includes('remaining') || unit === 'percent'
       ? (unit === 'percent' ? 'remaining_percent' : 'remaining_total')

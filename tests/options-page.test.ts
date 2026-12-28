@@ -92,6 +92,17 @@ describe('settings page', () => {
     await vi.waitFor(() => expect(sent('REMOVE_METRIC')).toEqual([{ type: 'REMOVE_METRIC', providerId: 'fabrikam', metricId: 'weekly' }]));
   });
 
+  it('does not mark a read count without a limit as uncaptured', async () => {
+    const value = { id: 'weekly', label: 'Weekly', window: { label: 'Weekly' }, unit: 'credits', used: 400, remaining: null, total: null };
+    sendMessage.mockImplementation(async () => ({
+      providers: [provider],
+      snapshots: { fabrikam: { capturedAt: provider.updatedAt, metrics: [value] } },
+      runtimeStates: { fabrikam: { status: 'ok', confidence: 'taught', evidenceSummary: [] } },
+    }));
+    await openOptions();
+    expect(document.querySelector('.sidebar-provider-main small')?.textContent).toBe(t('status.ok'));
+  });
+
   it('does not present the stale guide as an automatic refresh', async () => {
     const page = await openOptions();
     const input = page.querySelector<HTMLInputElement>('input[type="number"]')!;

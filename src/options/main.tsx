@@ -651,7 +651,7 @@ function OptionsApp() {
                   ? t('options.needsAccess')
                   : snapshot?.source === 'page_only'
                     ? t('options.tile')
-                    : t('options.notCaptured');
+                    : snapshot?.metrics.length ? statusLabel(state, t) : t('options.notCaptured');
               return <button key={provider.id} class={`sidebar-provider ${selectedId === provider.id ? 'selected' : ''}`} draggable onDragStart={() => setDraggedId(provider.id)} onDragOver={(event) => event.preventDefault()} onDrop={() => draggedId && void reorder(draggedId, provider.id)} onClick={() => select(provider.id)}>
                 <span class="drag-handle">☰</span>
                 {provider.iconDataUrl
